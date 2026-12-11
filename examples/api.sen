@@ -1,0 +1,51 @@
+# API HTTP con Senion. Sin frameworks, sin dependencias.
+# sen run examples/api.sen
+# Prueba: curl http://127.0.0.1:8080/health
+
+puerto := int(os.env("PORT", "8080"))
+
+web.serve(puerto, fn(req)
+    ruta := req.path
+
+    when ruta == "/" then
+        return web.html("""
+        <!doctype html>
+        <html lang="es">
+          <head><meta charset="utf-8"><title>Senion API</title></head>
+          <body>
+            <h1>Senion API</h1>
+            <p>Rutas: /health, /users/:id, /echo</p>
+          </body>
+        </html>
+        """)
+    end
+
+    when ruta == "/health" then
+        return web.json({
+            ok: true,
+            servicio: "senion-api",
+            uptime_ms: time.monotonic_ms(),
+            plataforma: os.platform
+        })
+    end
+
+    params := web.match("/users/:id", ruta)
+    when params != nil then
+        id := params.id
+        return web.json({id: id, nombre: "Usuario {id}", activo: true})
+    end
+
+    when ruta == "/echo" and req.method == "POST" then
+        when trim(req.body) == "" then
+            return web.error(400, "el cuerpo está vacío")
+        end
+        # Acepta JSON o texto plano y devuelve lo recibido.
+        datos := attempt(fn()
+            return json.parse(req.body)
+        end)
+        recibido := when datos.ok then datos.value otherwise req.body end
+        return web.json({recibido: recibido}, 201)
+    end
+
+    return web.not_found()
+end, {log: true})

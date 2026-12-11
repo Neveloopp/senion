@@ -1,0 +1,6 @@
+# Senion: pequeño lenguaje, gran alcance.
+# Ejecuta este archivo con: sen run examples/hello.sen
+
+nombre := os.env("USER", "mundo")
+echo("Hola, {nombre}!")
+echo("Senion corre en {os.platform}/{os.arch} con {os.cpu_count()} CPU(s).")

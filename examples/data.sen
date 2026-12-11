@@ -1,0 +1,31 @@
+# Procesa CSV y JSON en un pipeline corto.
+# sen run examples/data.sen
+
+datos_csv := """nombre,edad,ciudad
+Ana,28,Madrid
+Luis,34,Bogotá
+Marta,41,Lima
+Sofía,19,Montevideo"""
+
+filas := csv.records(datos_csv)
+echo("filas leídas: {len(filas)}")
+
+adultos := filter(filas, fila -> int(fila.edad) >= 30)
+echo(json.pretty(adultos))
+
+edades := map(filas, fila -> int(fila.edad))
+promedio := sum(edades) / len(edades)
+echo("edad promedio: {math.round(promedio, 1)}")
+
+por_ciudad := group_by(filas, fila -> fila.ciudad)
+echo("ciudades: {keys(por_ciudad)}")
+
+ruta := path.join(fs.temp_dir(), "senion-datos.json")
+json.write(ruta, {
+    total: len(filas),
+    adultos: map(adultos, fila -> fila.nombre),
+    promedio: math.round(promedio, 1)
+}, true)
+echo("JSON escrito en {ruta}")
+echo(fs.read(ruta))
+fs.remove(ruta)

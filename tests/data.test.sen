@@ -1,0 +1,50 @@
+test("JSON de ida y vuelta", fn()
+    original := {
+        nombre: "Ana",
+        edad: 28,
+        activo: true,
+        notas: [1.5, 2, nil],
+        meta: {pais: "ES", tags: ["dev", "api"]}
+    }
+    texto := json.encode(original)
+    copia := json.parse(texto)
+    assert(copia.nombre == "Ana")
+    assert(copia.edad == 28)
+    assert(copia.activo == true)
+    assert(copia.meta.pais == "ES")
+    assert(copia.notas[1] == 2)
+    assert(copia.notas[2] == nil)
+    assert(json.pretty(original) |> contains("\n"))
+end)
+
+test("JSON inválido falla de forma controlada", fn()
+    resultado := attempt(fn()
+        return json.parse("\{no es json\}")
+    end)
+    assert(resultado.ok == false)
+    assert(contains(resultado.error, "json.parse"))
+end)
+
+test("CSV básico y con cabeceras", fn()
+    filas := csv.parse("a,b\n1,2\n3,4")
+    assert(filas == [["a", "b"], ["1", "2"], ["3", "4"]])
+
+    registros := csv.records("nombre,edad\nAna,28\nLuis,34")
+    assert(len(registros) == 2)
+    assert(registros[0].nombre == "Ana")
+    assert(registros[1].edad == "34")
+
+    texto := csv.encode([["a", "b"], [1, 2]])
+    assert(texto == "a,b\n1,2")
+
+    vuelta := csv.encode_records([{nombre: "Ana", edad: 28}])
+    assert(contains(vuelta, "nombre"))
+    assert(contains(vuelta, "Ana"))
+end)
+
+test("CSV con comas y comillas", fn()
+    texto := "nombre,nota\n\"Pérez, Ana\",\"dijo \"\"hola\"\"\""
+    filas := csv.parse(texto)
+    assert(filas[1][0] == "Pérez, Ana")
+    assert(filas[1][1] == "dijo \"hola\"")
+end)

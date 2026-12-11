@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Senion icon">
+  <title>Senion icon</title>
+  <defs>
+    <linearGradient id="flow" x1="300" y1="320" x2="750" y2="870" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#A3E635"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0" cy="0" r="1" gradientTransform="translate(512 512) rotate(90) scale(470)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE" stop-opacity="0.16"/>
+      <stop offset="0.55" stop-color="#22D3EE" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#0B1220" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="20" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" values="0 0 0 0 0.13  0 0 0 0 0.83  0 0 0 0 0.93  0 0 0 0.45 0" result="glow"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" rx="228" fill="#0B1220"/>
+  <rect width="1024" height="1024" rx="228" fill="url(#aura)"/>
+  <rect x="30" y="30" width="964" height="964" rx="202" fill="none" stroke="#1E293B" stroke-width="3"/>
+  <g filter="url(#soft)">
+    
+  <path d="M312 328 H620 C700 328 748 376 748 442 C748 508 700 556 620 556 H412 C332 556 284 604 284 670 C284 736 332 784 412 784 H628"
+        fill="none" stroke="url(#flow)" stroke-width="86" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M628 700 L724 784 L628 868"
+        fill="none" stroke="url(#flow)" stroke-width="86" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="312" cy="328" r="15" fill="#F8FAFC"/>
+
+  </g>
+</svg>

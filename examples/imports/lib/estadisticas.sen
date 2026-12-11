@@ -1,0 +1,6 @@
+fn promedio(valores)
+    when len(valores) == 0 then
+        return 0
+    end
+    return sum(valores) / len(valores)
+end

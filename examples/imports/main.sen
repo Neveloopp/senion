@@ -1,0 +1,13 @@
+# Módulos textuales: el contenido se inserta una sola vez.
+# sen run examples/imports/main.sen
+
+use "./lib/saludos.sen"
+use "./lib/estadisticas.sen"
+use "./lib/saludos.sen"
+
+nombres := ["Ana", "Luis", "Marta", "Sofía"]
+for nombre in nombres do
+    echo(saludar(nombre))
+end
+
+echo("promedio de letras: {promedio(map(nombres, len))}")

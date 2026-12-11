@@ -1,0 +1,429 @@
+//! Source loader and textual module expansion.
+//!
+//! `use "./file.sen"` inserts the statements of another file at the point of
+//! the `use`. Imports are resolved relative to the importing file, then inside
+//! `sen_modules/` directories (Senion packages installed from GitHub).
+//!
+//! The loader records every source file in a [`SourceMap`] so diagnostics and
+//! runtime traces can point at the original file and line.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use crate::ast::*;
+use crate::diag::{Diagnostic, Pos, SourceMap};
+use crate::lexer::Lexer;
+use crate::parser;
+
+pub struct Loaded {
+    pub program: Program,
+    pub sources: SourceMap,
+}
+
+pub struct LoadFailure {
+    pub diagnostic: Diagnostic,
+    pub sources: SourceMap,
+}
+
+impl LoadFailure {
+    pub fn render(&self) -> String {
+        self.sources.render(&self.diagnostic)
+    }
+}
+
+struct Context {
+    sources: SourceMap,
+    loaded: BTreeSet<PathBuf>,
+}
+
+/// Load a program from a `.sen` file, expanding all textual imports.
+pub fn load_program(entry: &Path) -> Result<Loaded, LoadFailure> {
+    let mut context = Context {
+        sources: SourceMap::default(),
+        loaded: BTreeSet::new(),
+    };
+    let mut stack = Vec::new();
+    let entry = if entry.exists() {
+        entry.to_path_buf()
+    } else {
+        return Err(context.failure(Diagnostic::error(
+            format!("source file `{}` does not exist", entry.display()),
+            None,
+        )));
+    };
+    match load_file(&entry, None, &mut context, &mut stack) {
+        Ok(program) => Ok(Loaded {
+            program,
+            sources: context.sources,
+        }),
+        Err(diagnostic) => Err(LoadFailure {
+            diagnostic,
+            sources: context.sources,
+        }),
+    }
+}
+
+/// Load source provided directly (used by the REPL and `sen check -`).
+pub fn load_source(
+    name: &str,
+    text: &str,
+    base_dir: &Path,
+) -> Result<Loaded, LoadFailure> {
+    let mut context = Context {
+        sources: SourceMap::default(),
+        loaded: BTreeSet::new(),
+    };
+    let mut stack = Vec::new();
+    match load_text(name, text, base_dir, &mut context, &mut stack) {
+        Ok(program) => Ok(Loaded {
+            program,
+            sources: context.sources,
+        }),
+        Err(diagnostic) => Err(LoadFailure {
+            diagnostic,
+            sources: context.sources,
+        }),
+    }
+}
+
+impl Context {
+    fn failure(&self, diagnostic: Diagnostic) -> LoadFailure {
+        LoadFailure {
+            diagnostic,
+            sources: self.sources.clone(),
+        }
+    }
+}
+
+fn load_file(
+    path: &Path,
+    origin: Option<Pos>,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Program, Diagnostic> {
+    let canonical = path.canonicalize().map_err(|error| {
+        Diagnostic::error(
+            format!("could not open module `{}`: {error}", path.display()),
+            origin,
+        )
+    })?;
+    if stack.contains(&canonical) {
+        let mut chain: Vec<String> = stack
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        chain.push(canonical.display().to_string());
+        return Err(Diagnostic::error(
+            format!("circular import: {}", chain.join(" -> ")),
+            origin,
+        ));
+    }
+    if context.loaded.contains(&canonical) {
+        return Ok(Program { stmts: Vec::new() });
+    }
+    let text = std::fs::read_to_string(&canonical).map_err(|error| {
+        Diagnostic::error(
+            format!("could not read module `{}`: {error}", canonical.display()),
+            origin,
+        )
+    })?;
+    context.loaded.insert(canonical.clone());
+    stack.push(canonical.clone());
+    let base_dir = canonical.parent().unwrap_or_else(|| Path::new("."));
+    let result = load_parsed_text(
+        &canonical.display().to_string(),
+        &text,
+        base_dir,
+        context,
+        stack,
+    );
+    stack.pop();
+    result
+}
+
+fn load_text(
+    name: &str,
+    text: &str,
+    base_dir: &Path,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Program, Diagnostic> {
+    load_parsed_text(name, text, base_dir, context, stack)
+}
+
+fn load_parsed_text(
+    name: &str,
+    text: &str,
+    base_dir: &Path,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Program, Diagnostic> {
+    let file = context.sources.add(name, text);
+    let tokens = Lexer::new(text, file, 1).tokenize()?;
+    let program = parser::parse(tokens, file)?;
+    let stmts = expand_stmts(program.stmts, base_dir, context, stack)?;
+    Ok(Program { stmts })
+}
+
+fn expand_stmts(
+    stmts: Vec<Stmt>,
+    base_dir: &Path,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Vec<Stmt>, Diagnostic> {
+    let mut out = Vec::new();
+    for stmt in stmts {
+        out.extend(expand_stmt(stmt, base_dir, context, stack)?);
+    }
+    Ok(out)
+}
+
+fn expand_stmt(
+    stmt: Stmt,
+    base_dir: &Path,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Vec<Stmt>, Diagnostic> {
+    let pos = stmt.pos;
+    match stmt.kind {
+        StmtKind::Use(path) => {
+            let target = resolve_module(&path, base_dir).ok_or_else(|| {
+                let mut message = format!("module `{path}` was not found");
+                if !path.starts_with('.') && !path.starts_with('/') {
+                    message.push_str(
+                        "; install it with `sen add owner/repo` or use a relative path",
+                    );
+                }
+                Diagnostic::error(message, pos).with_hint(format!(
+                    "searched relative to {} and in sen_modules/ directories",
+                    base_dir.display()
+                ))
+            })?;
+            let loaded = load_file(&target, Some(pos), context, stack)?;
+            Ok(loaded.stmts)
+        }
+        StmtKind::Fn { name, params, body } => {
+            let body = expand_stmts(body, base_dir, context, stack)?;
+            Ok(vec![Stmt {
+                kind: StmtKind::Fn { name, params, body },
+                pos,
+            }])
+        }
+        StmtKind::While { cond, body } => {
+            let cond = expand_expr(cond, base_dir, context, stack)?;
+            let body = expand_stmts(body, base_dir, context, stack)?;
+            Ok(vec![Stmt {
+                kind: StmtKind::While { cond, body },
+                pos,
+            }])
+        }
+        StmtKind::For {
+            pattern,
+            iter,
+            body,
+        } => {
+            let iter = expand_expr(iter, base_dir, context, stack)?;
+            let body = expand_stmts(body, base_dir, context, stack)?;
+            Ok(vec![Stmt {
+                kind: StmtKind::For {
+                    pattern,
+                    iter,
+                    body,
+                },
+                pos,
+            }])
+        }
+        StmtKind::Define { target, value } => {
+            let value = expand_expr(value, base_dir, context, stack)?;
+            Ok(vec![Stmt {
+                kind: StmtKind::Define { target, value },
+                pos,
+            }])
+        }
+        StmtKind::Assign { target, op, value } => {
+            let target = expand_expr(target, base_dir, context, stack)?;
+            let value = expand_expr(value, base_dir, context, stack)?;
+            Ok(vec![Stmt {
+                kind: StmtKind::Assign { target, op, value },
+                pos,
+            }])
+        }
+        StmtKind::Expr(expr) => Ok(vec![Stmt {
+            kind: StmtKind::Expr(expand_expr(expr, base_dir, context, stack)?),
+            pos,
+        }]),
+        StmtKind::Return(Some(expr)) => Ok(vec![Stmt {
+            kind: StmtKind::Return(Some(expand_expr(
+                expr, base_dir, context, stack,
+            )?)),
+            pos,
+        }]),
+        other => Ok(vec![Stmt { kind: other, pos }]),
+    }
+}
+
+fn expand_expr(
+    expr: Expr,
+    base_dir: &Path,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Expr, Diagnostic> {
+    let pos = expr.pos;
+    let kind = match expr.kind {
+        ExprKind::Interp(parts) => ExprKind::Interp(
+            parts
+                .into_iter()
+                .map(|part| match part {
+                    InterpPart::Text(text) => Ok(InterpPart::Text(text)),
+                    InterpPart::Expr(expr) => {
+                        Ok(InterpPart::Expr(expand_expr(expr, base_dir, context, stack)?))
+                    }
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?,
+        ),
+        ExprKind::List(items) => ExprKind::List(
+            items
+                .into_iter()
+                .map(|item| expand_expr(item, base_dir, context, stack))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        ExprKind::Map(entries) => ExprKind::Map(
+            entries
+                .into_iter()
+                .map(|(key, value)| {
+                    Ok((key, expand_expr(value, base_dir, context, stack)?))
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?,
+        ),
+        ExprKind::Lambda { params, body } => ExprKind::Lambda {
+            params,
+            body: expand_stmts(body, base_dir, context, stack)?,
+        },
+        ExprKind::Call { callee, args } => ExprKind::Call {
+            callee: Box::new(expand_expr(*callee, base_dir, context, stack)?),
+            args: args
+                .into_iter()
+                .map(|arg| expand_expr(arg, base_dir, context, stack))
+                .collect::<Result<Vec<_>, _>>()?,
+        },
+        ExprKind::Index { obj, index } => ExprKind::Index {
+            obj: Box::new(expand_expr(*obj, base_dir, context, stack)?),
+            index: Box::new(expand_expr(*index, base_dir, context, stack)?),
+        },
+        ExprKind::Field { obj, name } => ExprKind::Field {
+            obj: Box::new(expand_expr(*obj, base_dir, context, stack)?),
+            name,
+        },
+        ExprKind::Unary { op, expr } => ExprKind::Unary {
+            op,
+            expr: Box::new(expand_expr(*expr, base_dir, context, stack)?),
+        },
+        ExprKind::Binary { op, lhs, rhs } => ExprKind::Binary {
+            op,
+            lhs: Box::new(expand_expr(*lhs, base_dir, context, stack)?),
+            rhs: Box::new(expand_expr(*rhs, base_dir, context, stack)?),
+        },
+        ExprKind::When {
+            branches,
+            otherwise,
+        } => ExprKind::When {
+            branches: branches
+                .into_iter()
+                .map(|branch| {
+                    Ok(WhenBranch {
+                        cond: expand_expr(branch.cond, base_dir, context, stack)?,
+                        body: expand_stmts(branch.body, base_dir, context, stack)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?,
+            otherwise: match otherwise {
+                Some(body) => Some(expand_stmts(body, base_dir, context, stack)?),
+                None => None,
+            },
+        },
+        ExprKind::Match {
+            subject,
+            cases,
+            otherwise,
+        } => ExprKind::Match {
+            subject: Box::new(expand_expr(*subject, base_dir, context, stack)?),
+            cases: cases
+                .into_iter()
+                .map(|case| {
+                    Ok(MatchCase {
+                        pattern: case.pattern,
+                        guard: match case.guard {
+                            Some(guard) => {
+                                Some(expand_expr(guard, base_dir, context, stack)?)
+                            }
+                            None => None,
+                        },
+                        body: expand_stmts(case.body, base_dir, context, stack)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, Diagnostic>>()?,
+            otherwise: match otherwise {
+                Some(body) => Some(expand_stmts(body, base_dir, context, stack)?),
+                None => None,
+            },
+        },
+        other => other,
+    };
+    Ok(Expr { kind, pos })
+}
+
+/// Resolve a module path using the same rules as the runtime loader.
+pub fn resolve_module(spec: &str, base_dir: &Path) -> Option<PathBuf> {
+    let raw = PathBuf::from(spec);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let has_extension = raw
+        .extension()
+        .map(|ext| ext.eq_ignore_ascii_case("sen"))
+        .unwrap_or(false);
+
+    let push_candidates = |candidates: &mut Vec<PathBuf>, root: PathBuf| {
+        candidates.push(root.clone());
+        if !has_extension {
+            let mut with_ext = root.clone();
+            with_ext.set_extension("sen");
+            candidates.push(with_ext);
+        }
+        candidates.push(root.join("index.sen"));
+        if root.is_dir() {
+            // Packages may declare their entry point in senion.json, or simply
+            // use main.sen as created by `sen init`.
+            if let Ok(text) = std::fs::read_to_string(root.join("senion.json")) {
+                if let Ok(crate::value::Value::Map(map)) = crate::json::decode(&text) {
+                    if let Some(crate::value::Value::Text(entry)) = map.borrow().get("entry") {
+                        candidates.push(root.join(entry.as_ref()));
+                    }
+                }
+            }
+            candidates.push(root.join("main.sen"));
+        }
+    };
+
+    if raw.is_absolute() {
+        push_candidates(&mut candidates, raw);
+    } else if spec.starts_with("./") || spec.starts_with("../") {
+        push_candidates(&mut candidates, base_dir.join(&raw));
+    } else {
+        // A relative path is tried first, then package directories.
+        push_candidates(&mut candidates, base_dir.join(&raw));
+        let mut current = Some(base_dir);
+        while let Some(directory) = current {
+            let modules = directory.join("sen_modules");
+            if modules.is_dir() {
+                push_candidates(&mut candidates, modules.join(&raw));
+            }
+            current = directory.parent();
+        }
+        if let Some(paths) = std::env::var_os("SENION_PATH") {
+            for directory in std::env::split_paths(&paths) {
+                push_candidates(&mut candidates, directory.join(&raw));
+            }
+        }
+    }
+
+    candidates.into_iter().find(|candidate| candidate.is_file())
+}

@@ -1,0 +1,26 @@
+[package]
+name = "senion"
+version = "1.0.0"
+edition = "2021"
+description = "Senion: a fast, pipeline-first language for bots, APIs and automation"
+authors = ["Senion contributors"]
+license = "MIT"
+repository = "https://github.com/senion-lang/senion"
+readme = "README.md"
+keywords = ["language", "interpreter", "compiler", "bots", "api"]
+categories = ["development-tools", "command-line-utilities"]
+
+[[bin]]
+name = "sen"
+path = "src/main.rs"
+
+[lib]
+name = "senion"
+path = "src/lib.rs"
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

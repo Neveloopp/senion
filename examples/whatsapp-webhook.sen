@@ -1,0 +1,55 @@
+# Webhook para WhatsApp Cloud API.
+# 1. Configura una app de Meta con WhatsApp Cloud API.
+# 2. export WHATSAPP_TOKEN="..." PHONE_NUMBER_ID="..." VERIFY_TOKEN="..."
+# 3. sen run examples/whatsapp-webhook.sen
+# 4. Expón el puerto 3000 con un túnel HTTPS y configura la URL del webhook.
+
+token := os.env("WHATSAPP_TOKEN", "")
+telefono_id := os.env("PHONE_NUMBER_ID", "")
+verify_token := os.env("VERIFY_TOKEN", "senion-verify")
+when token == "" or telefono_id == "" then
+    echo("Faltan WHATSAPP_TOKEN y PHONE_NUMBER_ID.")
+    exit(1)
+end
+
+fn enviar(numero, texto)
+    return http.post_json(
+        "https://graph.facebook.com/v20.0/{telefono_id}/messages",
+        {
+            messaging_product: "whatsapp",
+            to: numero,
+            type: "text",
+            text: {body: texto}
+        },
+        {headers: {Authorization: "Bearer {token}"}}
+    )
+end
+
+web.serve(3000, fn(req)
+    when req.method == "GET" and req.path == "/webhook" then
+        modo := get(req.query, "hub.mode", "")
+        reto := get(req.query, "hub.challenge", "")
+        recibido := get(req.query, "hub.verify_token", "")
+        when modo == "subscribe" and recibido == verify_token then
+            return web.text(reto)
+        end
+        return web.error(403, "verificación rechazada")
+    end
+
+    when req.method == "POST" and req.path == "/webhook" then
+        payload := json.parse(req.body)
+        for entrada in get(payload, "entry", []) do
+            for cambio in get(entrada, "changes", []) do
+                valor := get(cambio, "value", {})
+                for mensaje in get(valor, "messages", []) do
+                    numero := get(mensaje, "from", "")
+                    texto := get(get(mensaje, "text", {}), "body", "")
+                    enviar(numero, "Recibido: {texto}")
+                end
+            end
+        end
+        return web.text("EVENT_RECEIVED")
+    end
+
+    return web.not_found()
+end, {log: true})

@@ -1,0 +1,96 @@
+# Un recorrido por Senion en un solo archivo.
+# sen run examples/tour.sen
+
+echo("== valores y textos ==")
+nombre := "Ana"
+edad := 28
+altura := 1.68
+activo := true
+echo("nombre={nombre} edad={edad} altura={altura} activo={activo}")
+echo("tipo de nombre: {type_of(nombre)}")
+
+echo("== funciones y cierres ==")
+fn saludar(nombre, saludo = "Hola")
+    return "{saludo}, {nombre}!"
+end
+
+doble := x -> x * 2
+sumar := (a, b) -> a + b
+
+echo(saludar("Luis"))
+echo(saludar("Marta", "Buenas"))
+echo(doble(21))
+echo(sumar(2, 3))
+
+echo("== listas y mapas ==")
+frutas := ["manzana", "pera", "uva"]
+precios := {manzana: 1.5, pera: 2.0, uva: 3.25}
+
+echo(frutas)
+echo(precios)
+echo("primera: {frutas[0]} última: {frutas[-1]}")
+echo("sub-lista: {frutas[0..2]}")
+echo("precio de pera: {precios.pera}")
+
+echo("== pipelines ==")
+numeros := 1..=10
+resultado := numeros
+    |> filter(n -> n % 2 == 0)
+    |> map(n -> n * n)
+    |> reduce(0, (acc, n) -> acc + n)
+echo("suma de cuadrados pares: {resultado}")
+
+echo("== control ==")
+for fruta in frutas do
+    echo("- {fruta}: {precios[fruta]}")
+end
+
+contador := 0
+while contador < 3 do
+    contador += 1
+end
+echo("contador={contador}")
+
+when edad >= 18 then
+    echo("persona adulta")
+otherwise
+    echo("persona menor")
+end
+
+etiqueta := when altura > 1.5 then "alta" otherwise "baja" end
+echo("etiqueta={etiqueta}")
+
+echo("== patrones ==")
+match frutas
+case [primera, ...resto] then
+    echo("primera={primera} resto={resto}")
+otherwise
+    echo("lista vacía")
+end
+
+datos := {nombre: "Nora", rol: "admin"}
+match datos
+case {rol: "admin", nombre: quien} then
+    echo("administradora: {quien}")
+otherwise
+    echo("otro rol")
+end
+
+shape Punto(x, y)
+p := Punto(3, 4)
+echo(p)
+echo("x={p.x} y={p.y}")
+
+echo("== JSON y texto ==")
+usuario := {id: 7, nombre: "Ana", tags: ["dev", "api"]}
+texto := json.encode(usuario)
+echo(texto)
+echo(json.parse(texto).nombre)
+echo(upper("senion") + " " + lower("RÁPIDO"))
+echo(join(split("a,b,c", ","), " | "))
+
+echo("== matemáticas y tiempo ==")
+echo(math.sqrt(144))
+echo(math.round(3.14159, 2))
+echo(rand.uuid())
+echo(time.iso())

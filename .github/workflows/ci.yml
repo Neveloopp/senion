@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Unit tests
+        run: cargo test
+
+  language:
+    name: Language suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build
+        run: cargo build --release
+
+      - name: Doctor
+        run: ./target/release/sen doctor
+
+      - name: Language tests
+        run: ./target/release/sen test tests
+
+      - name: Check examples
+        run: ./target/release/sen check examples
+
+      - name: Run examples
+        run: |
+          ./target/release/sen run examples/hello.sen
+          ./target/release/sen run examples/tour.sen
+          ./target/release/sen run examples/data.sen
+          ./target/release/sen run examples/imports/main.sen
+
+      - name: Installer smoke test
+        run: |
+          SENION_BIN=./target/release/sen SENION_INSTALL="$RUNNER_TEMP/sen-bin" ./install.sh
+          "$RUNNER_TEMP/sen-bin/sen" version
+          "$RUNNER_TEMP/sen-bin/sen" doctor

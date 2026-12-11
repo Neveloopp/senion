@@ -1,0 +1,3 @@
+fn saludar(nombre)
+    return "Hola, {nombre}. Bienvenido a Senion."
+end

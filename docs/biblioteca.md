@@ -1,0 +1,520 @@
+# Biblioteca estándar
+
+La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `web`, `url`).
+
+Convenciones de esta página:
+
+- `x?` significa argumento opcional.
+- `...` significa uno o más argumentos.
+- Los errores se lanzan como valores de error del runtime; usa `attempt` para capturarlos.
+- Los callbacks pueden declarar `(elemento)` o `(elemento, índice)`; la VM elige según la aridad de la función.
+
+## Núcleo
+
+| Función | Descripción |
+| --- | --- |
+| `echo(...)` | Escribe los valores separados por espacio y añade salto de línea. |
+| `print(...)` | Igual que `echo` pero sin salto de línea. |
+| `show(valor)` | Texto para el usuario. El texto de nivel superior no se entrecomilla. |
+| `inspect(valor)` | Representación estructural; el texto se entrecomilla. |
+| `type_of(valor)` / `typeof(valor)` | `nil`, `bool`, `int`, `float`, `text`, `list`, `map`, `range`, `fn` o `iterator`. |
+| `str(valor)` | Convierte a texto. |
+| `int(valor)` | Convierte a entero; acepta texto, float, bool y enteros. |
+| `float(valor)` | Convierte a float. |
+| `bool(valor)` | Verdad de Senion. |
+| `len(valor)` | Longitud de texto (caracteres), lista, mapa o rango. |
+| `range(fin)` / `range(inicio, fin)` / `range(inicio, fin, paso)` | Rango exclusivo. |
+| `args()` | Argumentos del programa. |
+| `env(nombre, por_defecto?)` | Variable de entorno. |
+| `cwd()` | Directorio de trabajo actual. |
+| `exit(código?)` | Termina el proceso con el código indicado. |
+| `assert(condición, mensaje?)` | Error si la condición es falsa. |
+| `panic(mensaje)` | Error explícito. |
+| `attempt(fn)` | Ejecuta una función sin argumentos y devuelve `{ok, value}` o `{ok, error}`. |
+| `input(prompt?)` | Lee una línea de la entrada estándar; `nil` al final. |
+| `sleep(ms)` | Pausa el proceso. |
+| `test(nombre, fn)` | Registra/ejecuta una prueba. |
+| `now_ms()` | Milisegundos desde la época Unix. |
+
+Ejemplos:
+
+```senion
+echo("Hola", "mundo")        # Hola mundo
+echo(show(["a", "b"]))       # ["a", "b"]
+echo(inspect("a"))           # "a"
+echo(len("ñandú"))           # 5 caracteres
+
+resultado := attempt(fn()
+    return 1 / 0
+end)
+echo(resultado.ok)           # false
+echo(resultado.error)        # division by zero
+```
+
+## Texto
+
+Globales: `split`, `lines`, `words`, `join`, `trim`, `strip`, `trim_start`, `trim_end`, `upper`, `lower`, `capitalize`, `title`, `replace`, `starts_with`, `ends_with`, `contains`, `index_of`, `last_index_of`, `slice`, `chars`, `repeat`, `pad_left`, `pad_right`, `ord`, `chr`.
+
+Espacio `text`: además de los anteriores, `count`, `bytes_len`, `center`, `escape_html`, `unescape_html`, `is_blank`.
+
+| Función | Descripción |
+| --- | --- |
+| `split(texto, separador?)` | Divide por separador; sin separador divide por espacios; separador vacío devuelve caracteres. |
+| `lines(texto)` | Divide en líneas. |
+| `words(texto)` | Divide por espacios en blanco. |
+| `join(iterable, separador?)` | Une valores convertidos a texto. |
+| `trim(texto, caracteres?)` | Recorta espacios o el conjunto de caracteres indicado. |
+| `trim_start` / `trim_end` | Recorta solo al inicio o al final. |
+| `upper` / `lower` | Mayúsculas/minúsculas Unicode. |
+| `capitalize(texto)` | Primera letra mayúscula, resto minúsculas. |
+| `title(texto)` | Primera letra de cada palabra en mayúscula. |
+| `replace(texto, buscar, reemplazo)` | Reemplaza todas las apariciones. |
+| `text.replace_first(texto, buscar, reemplazo)` | Solo la primera. |
+| `starts_with` / `ends_with` | Comprobaciones de prefijo/sufijo. |
+| `contains(texto, aguja)` | Subcadena. |
+| `index_of(texto, aguja, desde?)` | Índice en caracteres o `-1`. |
+| `last_index_of(texto, aguja)` | Última aparición o `-1`. |
+| `slice(texto, inicio, fin?)` | Corte por caracteres; acepta índices negativos. |
+| `chars(texto)` | Lista de caracteres. |
+| `repeat(texto, n)` | Repite texto. |
+| `pad_left(texto, ancho, relleno)` / `pad_right` | Rellena hasta el ancho. |
+| `text.center(texto, ancho, relleno)` | Centra. |
+| `ord(carácter)` / `chr(código)` | Punto de código Unicode. |
+| `text.count(texto, aguja)` | Cuenta apariciones no solapadas. |
+| `text.bytes_len(texto)` | Longitud en bytes UTF-8. |
+| `text.escape_html(texto)` / `text.unescape_html(texto)` | Escapa/desescapa HTML. |
+| `text.is_blank(texto)` | Verdadero si solo hay espacios o está vacío. |
+
+```senion
+echo(split("a,b,c", ","))          # ["a", "b", "c"]
+echo(join(["a", "b"], " | "))      # a | b
+echo(capitalize("hOLA"))           # Hola
+echo(title("hola mundo"))          # Hola Mundo
+echo(pad_left("7", 3, "0"))       # 007
+echo(text.center("x", 5, "-"))     # --x--
+echo(ord("A"), chr(65))            # 65 A
+```
+
+## Listas y colecciones
+
+Globales: `map`, `filter`, `reject`, `each`, `reduce`, `find`, `find_index`, `any`, `all`, `count`, `sum`, `min`, `max`, `sort`, `sort_by`, `reverse`, `take`, `drop`, `take_while`, `drop_while`, `zip`, `enumerate`, `flatten`, `flat_map`, `unique`, `group_by`, `chunk`, `partition`, `first`, `last`, `push`, `pop`, `shift`, `unshift`, `keys`, `values`, `items`, `get`, `set`, `has`, `delete`, `merge`, `pick`, `omit`.
+
+Espacio `lists`: los mismos, más `fold` (alias de `reduce`), `to_map`, `from_pairs`, `entries` (alias de `items`) y `contains`.
+
+Espacio `dicts`: `keys`, `values`, `items`, `entries`, `get`, `set`, `has`, `delete`, `merge`, `pick`, `omit`, `from_pairs`, `to_pairs`.
+
+### Transformación
+
+| Función | Descripción |
+| --- | --- |
+| `map(iterable, fn)` | Transforma cada elemento. |
+| `filter(iterable, fn)` | Conserva los que cumplen. |
+| `reject(iterable, fn)` | Descarta los que cumplen. |
+| `each(iterable, fn)` | Ejecuta el callback y devuelve la colección original. |
+| `reduce(iterable, inicial, fn)` | Acumula con valor inicial. |
+| `reduce(iterable, fn)` | Acumula usando el primer elemento como inicial. |
+| `flat_map(iterable, fn)` | Mapea y aplana un nivel. |
+| `flatten(iterable, profundidad?)` | Aplana listas anidadas; por defecto un nivel. |
+| `unique(iterable, clave?)` | Elimina duplicados, opcionalmente por clave. |
+| `group_by(iterable, fn)` | Agrupa en un mapa; la clave se convierte a texto. |
+| `chunk(iterable, tamaño)` | Divide en bloques. |
+| `partition(iterable, fn)` | Devuelve `[cumplen, no_cumplen]`. |
+| `zip(a, b, fn?)` | Empareja; con `fn(a, b)` combina. |
+| `enumerate(iterable, inicio?)` | Devuelve `[[índice, valor], ...]`. |
+
+### Búsqueda y agregación
+
+| Función | Descripción |
+| --- | --- |
+| `find(iterable, fn)` | Primer elemento que cumple o `nil`. |
+| `find_index(iterable, fn)` | Índice del primero o `-1`. |
+| `any(iterable, fn)` / `all(iterable, fn)` | Existencia/universalidad. |
+| `count(iterable, fn?)` | Cuenta elementos o los que cumplen. |
+| `sum(iterable)` | Suma numérica. |
+| `min(...)` / `max(...)` | Mínimo/máximo de una colección o de argumentos. |
+| `first(iterable, n?)` | Primer elemento o primeros `n`. |
+| `last(iterable, n?)` | Último elemento o últimos `n`. |
+| `contains(colección, valor)` | Texto, lista o clave de mapa. |
+| `get(colección, índice_o_clave, defecto?)` | Acceso seguro. |
+| `has(mapa, clave)` | Existencia de clave. |
+
+### Orden y cortes
+
+| Función | Descripción |
+| --- | --- |
+| `sort(iterable, descendente?)` | Orden ascendente o descendente. |
+| `sort_by(iterable, fn, descendente?)` | Ordena por clave calculada. |
+| `reverse(iterable)` | Invierte lista, texto o rango. |
+| `take(iterable, n)` / `drop(iterable, n)` | Primeros/últimos `n`. |
+| `take_while(iterable, fn)` / `drop_while(iterable, fn)` | Corta mientras se cumple. |
+
+### Mutación de listas
+
+| Función | Descripción |
+| --- | --- |
+| `push(lista, ...valores)` | Añade al final; devuelve la lista. |
+| `pop(lista, índice?)` | Extrae del final o de un índice. |
+| `shift(lista)` | Extrae el primero. |
+| `unshift(lista, ...valores)` | Inserta al inicio. |
+
+### Mapas
+
+| Función | Descripción |
+| --- | --- |
+| `keys(mapa)` / `values(mapa)` | Claves/valores en orden determinista. |
+| `items(mapa)` / `entries(mapa)` | Lista de pares `[clave, valor]`. |
+| `set(mapa, clave, valor)` | Inserta o reemplaza. |
+| `delete(mapa, clave)` | Elimina y devuelve el valor anterior. |
+| `merge(...mapas)` | Fusiona de izquierda a derecha. |
+| `pick(mapa, claves)` | Submapa con las claves indicadas. |
+| `omit(mapa, claves)` | Submapa sin las claves indicadas. |
+| `maps.new(pares?)` | Construye un mapa desde `[[clave, valor], ...]`. |
+| `maps.from_pairs(pares)` | Alias de `maps.new`. |
+| `maps.to_pairs(mapa)` | Lista de pares. |
+| `maps.copy(mapa)` | Copia superficial. |
+
+```senion
+xs := [3, 1, 4, 1, 5]
+echo(map(xs, x -> x * 2))                # [6, 2, 8, 2, 10]
+echo(filter(xs, x -> x > 2))             # [3, 4, 5]
+echo(reduce(xs, 0, (a, x) -> a + x))     # 14
+echo(sort(xs))                           # [1, 1, 3, 4, 5]
+echo(group_by(xs, x -> x % 2))           # {"0": [4], "1": [3, 1, 1, 5]}
+echo(chunk(xs, 2))                       # [[3, 1], [4, 1], [5]]
+echo(partition(xs, x -> x <= 3))         # [[3, 1, 1], [4, 5]]
+echo(zip([1, 2], ["a", "b"]))            # [[1, "a"], [2, "b"]]
+```
+
+## JSON
+
+| Función | Descripción |
+| --- | --- |
+| `json.parse(texto)` / `json.decode` | Convierte JSON a valores Senion. |
+| `json.encode(valor, pretty?)` / `json.stringify` | Serializa; `pretty` opcional. |
+| `json.pretty(valor)` | JSON con indentación. |
+| `json.read(ruta)` | Lee y parsea un archivo JSON. |
+| `json.write(ruta, valor, pretty?)` | Escribe JSON; por defecto con indentación. |
+
+Globales de conveniencia: `json_parse`, `json_encode`.
+
+```senion
+usuario := {id: 7, nombre: "Ana", tags: ["dev", "api"]}
+texto := json.encode(usuario)
+echo(texto)
+echo(json.parse(texto).nombre)
+json.write("usuario.json", usuario)
+```
+
+## CSV
+
+| Función | Descripción |
+| --- | --- |
+| `csv.parse(texto, delimitador?)` / `csv.decode` | Devuelve filas como listas de texto. |
+| `csv.encode(filas, delimitador?)` | Serializa listas de valores. |
+| `csv.records(texto, delimitador?)` / `csv.parse_records` | Primera fila como cabeceras; devuelve mapas. |
+| `csv.encode_records(registros, delimitador?)` | Serializa mapas; unión de cabeceras ordenada. |
+| `csv.read(ruta, delimitador?)` | Lee y parsea un archivo. |
+| `csv.write(ruta, filas, delimitador?)` | Escribe filas. |
+
+Globales: `csv_parse`, `csv_encode`. Los valores leídos de CSV son siempre texto; convierte con `int()` o `float()`.
+
+```senion
+filas := csv.parse("nombre,edad\nAna,28\nLuis,34")
+registros := csv.records("nombre,edad\nAna,28")
+echo(registros[0].nombre)  # Ana
+echo(int(registros[0].edad)) # 28
+```
+
+## Matemáticas
+
+Espacio `math`:
+
+`abs`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `pow`, `min`, `max`, `clamp`, `sign`, `gcd`, `lcm`, `factorial`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `ln`, `log`, `log10`, `exp`, `is_nan`, `is_inf`, `is_finite`.
+
+Constantes: `math.pi`, `math.e`, `math.tau`, `math.inf`.
+
+Globales: `abs`, `floor`, `ceil`, `round`, `trunc`, `sqrt`, `pow`, `clamp`, `sign`, `gcd`, `lcm`.
+
+| Función | Descripción |
+| --- | --- |
+| `round(x, decimales?)` | Redondea; con decimales positivos devuelve float, con cero/negativos entero. |
+| `clamp(x, mínimo, máximo)` | Limita al intervalo. |
+| `gcd(a, b)` / `lcm(a, b)` | Máximo común divisor / mínimo común múltiplo. |
+| `factorial(n)` | Factorial entero. |
+| `math.log(x, base?)` | Logaritmo; `ln` es natural. |
+| `math.min(...)` / `math.max(...)` | Extremos numéricos. |
+
+```senion
+echo(math.sqrt(144))       # 12.0
+echo(math.round(3.14159, 2)) # 3.14
+echo(math.clamp(150, 0, 100)) # 100
+echo(math.gcd(24, 36))     # 12
+```
+
+## Sistema de archivos
+
+Espacio `fs`:
+
+| Función | Descripción |
+| --- | --- |
+| `fs.read(ruta)` / `fs.read_text` | Lee texto UTF-8. |
+| `fs.read_or(ruta, defecto)` | Lee o devuelve el valor por defecto. |
+| `fs.read_lines(ruta)` | Lista de líneas. |
+| `fs.write(ruta, texto)` / `fs.write_text` | Escribe (sobrescribe). |
+| `fs.write_lines(ruta, líneas)` | Escribe líneas con salto final. |
+| `fs.append(ruta, texto)` | Añade al final. |
+| `fs.exists` / `fs.is_file` / `fs.is_dir` | Comprobaciones. |
+| `fs.remove(ruta)` / `fs.remove_all(ruta)` | Borra archivo o árbol. |
+| `fs.mkdir(ruta)` / `fs.mkdir_all(ruta)` | Crea directorio(s). |
+| `fs.list(ruta, completo?)` | Lista ordenada; `completo=true` devuelve rutas completas. |
+| `fs.walk(ruta)` | Lista recursiva de archivos. |
+| `fs.copy(origen, destino)` / `fs.rename(origen, destino)` | Copia/mueve. |
+| `fs.size(ruta)` | Tamaño en bytes. |
+| `fs.modified_ms(ruta)` | Fecha de modificación en ms. |
+| `fs.read_bytes(ruta)` | Lista de enteros 0–255. |
+| `fs.write_bytes(ruta, bytes)` | Escribe bytes. |
+| `fs.temp_dir()` / `fs.home()` / `fs.cwd()` | Directorios del sistema. |
+
+Globales: `read_file`, `write_file`, `append_file`, `file_exists`, `mkdir`, `mkdir_all`, `list_dir`, `remove_file`.
+
+```senion
+ruta := path.join(fs.temp_dir(), "senion.txt")
+fs.write(ruta, "hola\n")
+echo(fs.read(ruta))
+echo(fs.exists(ruta))
+fs.remove(ruta)
+```
+
+## Rutas
+
+Espacio `path`:
+
+| Función | Descripción |
+| --- | --- |
+| `path.join(...partes)` | Une componentes con el separador del sistema. |
+| `path.dirname(ruta)` | Directorio padre. |
+| `path.basename(ruta)` / `path.file_name` | Nombre final. |
+| `path.stem(ruta)` | Nombre sin extensión. |
+| `path.ext(ruta)` / `path.extension` | Extensión sin punto (o cadena vacía). |
+| `path.with_ext(ruta, ext)` | Cambia la extensión. |
+| `path.absolute(ruta)` | Ruta absoluta léxica. |
+| `path.clean(ruta)` / `path.normalize` | Normaliza `.` y `..` sin tocar el disco. |
+| `path.exists(ruta)` | Existencia. |
+| `path.is_absolute(ruta)` | ¿Es absoluta? |
+| `path.separator()` | Separador del sistema. |
+
+```senion
+echo(path.join("datos", "usuarios.json"))
+echo(path.ext("archivo.tar.gz"))    # gz
+echo(path.with_ext("a.txt", "md"))  # a.md
+```
+
+## Tiempo
+
+Espacio `time`:
+
+| Función | Descripción |
+| --- | --- |
+| `time.now_ms()` / `time.millis()` | Milisegundos desde la época Unix. |
+| `time.now_s()` / `time.seconds()` | Segundos desde la época Unix. |
+| `time.monotonic_ms()` | Reloj monótono para medir duraciones. |
+| `time.sleep(ms)` | Pausa en milisegundos. |
+| `time.iso(ms?)` | Fecha UTC ISO 8601 (`YYYY-MM-DDTHH:MM:SSZ`). |
+| `time.date(ms?)` | Fecha UTC (`YYYY-MM-DD`). |
+| `time.parts(ms?)` | Mapa con año, mes, día, hora, minuto, segundo, milisegundos, día de semana y timestamp. |
+| `time.weekday(ms?)` | Día de la semana: 0 = domingo. |
+
+Globales: `now()` (segundos), `unix_ms()`, `now_ms()`, `sleep(ms)`.
+
+```senion
+inicio := time.monotonic_ms()
+echo(time.iso())
+echo(time.parts().year)
+sleep(100)
+echo(time.monotonic_ms() - inicio)
+```
+
+## Aleatoriedad
+
+Espacio `rand`:
+
+| Función | Descripción |
+| --- | --- |
+| `rand.float()` / `rand.float(máximo)` / `rand.float(mínimo, máximo)` | Float aleatorio. |
+| `rand.int(mínimo, máximo)` | Entero inclusivo en ambos extremos. |
+| `rand.below(máximo)` | Entero en `[0, máximo)`. |
+| `rand.bool()` | Booleano aleatorio. |
+| `rand.choice(colección)` | Elemento aleatorio. |
+| `rand.shuffle(colección)` | Copia barajada. |
+| `rand.sample(colección, n)` | `n` elementos sin reemplazo. |
+| `rand.seed(n)` | Fija la semilla del generador. |
+| `rand.token(bytes?)` | Token hexadecimal; 16 bytes por defecto. |
+| `rand.uuid()` | UUID v4. |
+
+```senion
+rand.seed(42)
+echo(rand.int(1, 6))
+echo(rand.choice(["piedra", "papel", "tijera"]))
+echo(rand.uuid())
+```
+
+## Procesos
+
+Espacio `proc`:
+
+| Función | Descripción |
+| --- | --- |
+| `proc.run(programa, argumentos?, opciones?)` | Ejecuta un programa sin shell. |
+| `proc.shell(script, opciones?)` | Ejecuta con `sh -c` (o `cmd /C` en Windows). |
+| `proc.which(nombre)` | Ruta del ejecutable o `nil`. |
+
+Opciones: `{cwd, env, clear_env, stdin}`. El resultado es `{status, ok, stdout, stderr}`; `status` es `-1` si no se pudo lanzar.
+
+```senion
+salida := proc.run("git", ["--version"])
+echo(salida.stdout)
+
+echo(proc.shell("echo hola desde el shell").stdout)
+echo(proc.which("curl"))
+```
+
+## Sistema operativo
+
+Espacio `os`:
+
+| Función / campo | Descripción |
+| --- | --- |
+| `os.args()` | Argumentos del programa. |
+| `os.env(nombre, defecto?)` | Variable de entorno. |
+| `os.environ()` | Mapa con todas las variables. |
+| `os.cwd()` | Directorio actual. |
+| `os.home()` | Directorio del usuario. |
+| `os.hostname()` | Nombre del host o `nil`. |
+| `os.cpu_count()` | Núcleos disponibles. |
+| `os.platform` | `linux`, `macos`, `windows`, etc. |
+| `os.arch` | Arquitectura (`x86_64`, `aarch64`, ...). |
+| `os.family` | Familia (`unix`, `windows`). |
+| `os.pid` | PID del proceso. |
+| `os.version` | Versión de Senion. |
+| `os.separator` | Separador de rutas. |
+
+## HTTP cliente
+
+Requiere `curl` en `PATH`. HTTPS lo gestiona curl; Senion no incluye una pila TLS.
+
+| Función | Descripción |
+| --- | --- |
+| `http.request(método, url, opciones?)` | Petición genérica. |
+| `http.get(url, opciones?)` | GET. |
+| `http.post(url, cuerpo, opciones?)` | POST con cuerpo de texto. |
+| `http.put` / `http.patch` / `http.delete` | Otros métodos. |
+| `http.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
+| `http.post_json(url, valor, opciones?)` | Serializa el valor, añade `content-type: application/json` y parsea la respuesta. |
+
+Opciones: `{headers: {}, query: {}, timeout: segundos, body: "..."}`. `body` se ignora en las funciones que reciben cuerpo explícito.
+
+Respuesta de `http.get/post/...`:
+
+```senion
+{
+    status: 200,
+    ok: true,
+    body: "...",
+    headers: {content-type: "application/json"}
+}
+```
+
+Si curl falla antes de obtener respuesta: `{status: 0, ok: false, body: "", error: "..."}`. `get_json` y `post_json` devuelven directamente el valor JSON; si el cuerpo no es JSON, lanzan un error.
+
+```senion
+respuesta := http.get("https://api.github.com/repos/senion-lang/senion", {
+    headers: {Accept: "application/vnd.github+json"},
+    timeout: 15
+})
+
+when respuesta.ok then
+    datos := json.parse(respuesta.body)
+    echo(datos.full_name)
+end
+```
+
+## Servidor web
+
+| Función | Descripción |
+| --- | --- |
+| `web.serve(puerto, handler, opciones?)` | Servidor HTTP bloqueante. Opciones: `host` (por defecto `0.0.0.0`) y `log` (por defecto `true`). |
+| `web.serve_static(puerto, raíz, opciones?)` | Sirve archivos estáticos con `index.html`. |
+| `web.text(cuerpo, estado?, content_type?)` | Respuesta de texto. |
+| `web.html(cuerpo, estado?)` | Respuesta HTML. |
+| `web.json(valor, estado?, pretty?)` | Respuesta JSON. |
+| `web.redirect(destino, estado?)` | Redirección, 302 por defecto. |
+| `web.not_found()` | 404. |
+| `web.error(estado, mensaje?)` | Error de texto. |
+| `web.match(patrón, ruta)` | Parámetros de ruta o `nil`. |
+| `web.parse_query(texto)` | Alias de `url.parse_query`. |
+
+El handler recibe un mapa:
+
+```senion
+{
+    method: "GET",
+    path: "/users/7",
+    query: {orden: "nombre"},
+    query_string: "orden=nombre",
+    headers: {accept: "*/*"},  # claves en minúsculas
+    body: ""
+}
+```
+
+Puede devolver:
+
+- un mapa `{status, body, content_type, headers}`;
+- un texto (200, `text/plain`);
+- `nil` (204);
+- un mapa normal sin esas claves, que se serializa como JSON 200.
+
+```senion
+web.serve(8080, fn(req)
+    when req.path == "/health" then
+        return web.json({ok: true, uptime: time.monotonic_ms()})
+    end
+
+    params := web.match("/users/:id", req.path)
+    when params != nil then
+        return web.json({id: params.id})
+    end
+
+    when req.path == "/descargar" then
+        return web.redirect("/archivo.txt")
+    end
+
+    return web.not_found()
+end, {host: "127.0.0.1", log: true})
+```
+
+`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). El servidor es single-threaded, sin HTTPS ni WebSockets; para producción usa un proxy inverso.
+
+## URLs
+
+| Función | Descripción |
+| --- | --- |
+| `url.encode(texto, plus?)` | Codifica por ciento; `plus=true` convierte espacios en `+`. |
+| `url.decode(texto, plus?)` | Decodifica. |
+| `url.query(mapa)` | Serializa un mapa como query string. |
+| `url.parse_query(texto)` | Parsea una query string a mapa. |
+
+```senion
+echo(url.encode("hola mundo"))       # hola%20mundo
+echo(url.query({q: "senion", page: 2})) # page=2&q=senion
+echo(url.parse_query("a=1&b=hola+mundo"))
+```
+
+## Límites y notas
+
+- Los enteros son de 64 bits; las operaciones comprueban desbordamiento.
+- Los floats son de 64 bits; `int()` rechaza NaN e infinito.
+- La profundidad máxima de llamadas es aproximadamente 700.
+- El servidor HTTP no soporta TLS, HTTP/2, WebSockets ni multipart.
+- `http.*` y `sen add` dependen de programas externos (`curl`, `git`).
+- Los mapas ordenan sus claves; no conservan el orden de inserción.
+- El texto es inmutable; las listas y mapas son referencias mutables compartidas.

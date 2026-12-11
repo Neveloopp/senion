@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: linux
+            arch: x86_64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            static: true
+          - os: macos
+            arch: x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos
+            arch: aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - os: windows
+            arch: x86_64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.static }}" = "true" ]; then
+            export RUSTFLAGS='-C linker=rust-lld'
+          fi
+          cargo build --release --target "${{ matrix.target }}"
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.version }}"
+          mkdir -p pkg
+          binary="target/${{ matrix.target }}/release/sen"
+          if [ ! -f "$binary" ]; then
+            binary="$binary.exe"
+          fi
+          cp "$binary" pkg/
+          asset="senion-${version}-${{ matrix.os }}-${{ matrix.arch }}.tar.gz"
+          tar -czf "$asset" -C pkg .
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
+
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: sen-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  dist:
+    name: Distribution zip
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Linux binary
+        uses: actions/download-artifact@v4
+        with:
+          name: sen-linux-x86_64
+          path: artifacts
+
+      - name: Stage distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
+          mkdir -p bin
+          tar -xzf artifacts/*.tar.gz -C bin
+          chmod +x bin/sen
+          make dist VERSION="$version"
+          echo "ZIP=dist/senion-${version}.zip" >> "$GITHUB_ENV"
+
+      - name: Upload distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: senion-dist
+          path: ${{ env.ZIP }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [build, dist]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sen-*
+          path: release
+          merge-multiple: true
+
+      - name: Download distribution
+        uses: actions/download-artifact@v4
+        with:
+          name: senion-dist
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$(find release -type f \( -name '*.tar.gz' -o -name '*.zip' \) | sort)
+          echo "$files"
+          gh release create "${GITHUB_REF_NAME}" $files \
+            --title "Senion ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag

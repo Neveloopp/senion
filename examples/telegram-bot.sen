@@ -1,0 +1,50 @@
+# Bot de Telegram por long polling.
+# 1. Crea un bot con @BotFather.
+# 2. export TELEGRAM_TOKEN="123456:ABC..."
+# 3. sen run examples/telegram-bot.sen
+
+token := os.env("TELEGRAM_TOKEN", "")
+when token == "" then
+    echo("Falta TELEGRAM_TOKEN. Exporta el token de BotFather y vuelve a ejecutar.")
+    exit(1)
+end
+
+api := "https://api.telegram.org/bot{token}"
+
+fn enviar(chat_id, texto)
+    respuesta := http.post_json("{api}/sendMessage", {
+        chat_id: chat_id,
+        text: texto
+    })
+    when respuesta.ok != true then
+        echo("No se pudo enviar el mensaje: {respuesta}")
+    end
+end
+
+echo("Bot de Senion escuchando... (Ctrl+C para salir)")
+offset := 0
+
+while true do
+    respuesta := http.get_json("{api}/getUpdates?timeout=30&offset={offset}")
+    when respuesta.ok != true then
+        echo("getUpdates falló: {respuesta}")
+        time.sleep(3000)
+        continue
+    end
+
+    for update in respuesta.result do
+        offset = update.update_id + 1
+        mensaje := get(update, "message", nil)
+        when mensaje != nil then
+            chat_id := mensaje.chat.id
+            texto := get(mensaje, "text", "")
+            when texto == "/start" then
+                enviar(chat_id, "Hola. Soy un bot escrito en Senion. Escríbeme algo.")
+            otherwise
+                enviar(chat_id, "Dijiste: {texto}")
+            end
+        end
+    end
+
+    time.sleep(300)
+end

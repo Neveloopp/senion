@@ -1,0 +1,269 @@
+# Arquitectura interna
+
+Senion es un intérprete de bytecode escrito en Rust, sin dependencias externas. Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
+
+## Objetivos
+
+- **Un solo binario.** Lexer, parser, compilador, bytecode, VM, biblioteca estándar y CLI viven en `sen`.
+- **Cero crates.** Solo `std`. No hay `serde`, `tokio`, `clap` ni un runtime asíncrono.
+- **Arranque rápido.** No hay fase de enlace, caché en disco ni servidor de lenguaje.
+- **Diagnósticos útiles.** Cada instrucción conserva archivo y línea; los errores muestran una traza.
+- **Portabilidad.** El bytecode es un formato binario propio, independiente de la plataforma.
+
+No es un objetivo competir en rendimiento con lenguajes compilados nativamente ni soportar hilos, clases, macros o metaprogramación.
+
+## Flujo de compilación
+
+```
+archivo .sen
+    │
+    ▼
+┌─────────┐   tokens   ┌────────┐   AST   ┌──────────┐   bytecode   ┌────┐
+│  Lexer  │ ─────────▶ │ Parser │ ──────▶ │ Compiler │ ───────────▶ │ VM │
+└─────────┘            └────────┘         └──────────┘              └────┘
+      ▲                                           │
+      │                                           ▼
+┌─────────┐                                ┌─────────────┐
+│ Loader  │  expande `use`                 │ ProgramImage│
+└─────────┘                                └─────────────┘
+```
+
+En `sen build`, el último paso se sustituye por `bytecode::encode`; en `sen exec`, el binario se lee con `bytecode::decode` y se ejecuta directamente.
+
+## Módulos del repositorio
+
+| Archivo | Responsabilidad |
+| --- | --- |
+| `src/lexer.rs` | Convierte texto en tokens, gestiona interpolación, comentarios, literales y separadores. |
+| `src/parser.rs` | Parser descendente recursivo; produce el AST. |
+| `src/ast.rs` | Tipos de programa, sentencias, expresiones, patrones y parámetros. |
+| `src/loader.rs` | Expande `use`, resuelve rutas, detecta ciclos e imports duplicados. |
+| `src/compiler.rs` | Comprueba nombres y compila el AST a instrucciones. |
+| `src/bytecode.rs` | Define `Op`, `FunctionProto`, `ProgramImage` y el formato `.senc`. |
+| `src/vm.rs` | Ejecuta bytecode, gestiona entornos, cierres, iteradores y errores. |
+| `src/value.rs` | Valores, mapas ordenados, rangos, funciones y formateo. |
+| `src/diag.rs` | Posiciones, mapa de fuentes, diagnósticos y trazas. |
+| `src/json.rs` | Parser y serializador JSON propio. |
+| `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP con `std::net`, URLs. |
+| `src/pkg.rs` | Manifiesto `senion.json` y gestor de paquetes de GitHub. |
+| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM. |
+| `src/main.rs` | CLI, REPL, `doctor`, ejecutor de pruebas y resolución de proyectos. |
+
+## Lexer
+
+El lexer recorre el texto una vez y produce tokens con posición (archivo y línea).
+
+- Los comentarios empiezan con `#` y llegan hasta el final de la línea.
+- Los saltos de línea y `;` se emiten como separadores; el parser los usa para delimitar sentencias.
+- Dentro de `()`, `[]` y `{}` los saltos también se emiten, pero el parser los ignora donde corresponde. Esto permite listas y llamadas multilínea sin una regla especial en el lexer.
+- Las cadenas con comillas dobles interpolan `{expresión}`. El lexer extrae el texto crudo y el parser compila cada hueco como una expresión independiente, con soporte de llaves anidadas.
+- Las comillas simples y los bloques `"""..."""` / `'''...'''` se tratan según su tipo (interpolación o texto literal).
+- Los números admiten `_` y exponentes; los identificadores admiten Unicode.
+
+Los errores del lexer indican línea y un mensaje, por ejemplo un literal sin cerrar o un carácter inesperado.
+
+## Cargador
+
+Antes de parsear, `loader::load_program` lee el archivo de entrada y expande los `use` de forma recursiva:
+
+1. Resuelve la ruta según las reglas de [Paquetes](paquetes.md).
+2. Si el archivo ya se cargó, no lo vuelve a insertar.
+3. Si está en la pila de carga actual, informa de un ciclo.
+4. Sustituye cada sentencia `use` por las sentencias del archivo importado.
+5. Registra cada archivo en el `SourceMap` para que las posiciones sigan siendo correctas.
+
+El resultado es un único `Program` con todos los módulos expandidos. No hay enlazador ni espacio de nombres por módulo: los nombres deben ser únicos.
+
+Los imports se resuelven antes de compilar, así que un error de importación se detecta incluso con `sen check`.
+
+## Parser
+
+El parser es descendente recursivo con precedencia por niveles:
+
+```
+pipeline → coalesce → or → and → not → comparación → rango
+        → suma → producto → unario → potencia → postfijo → primario
+```
+
+Produce `Program`, `Stmt` y `Expr`. Las construcciones principales:
+
+- sentencias `fn`, asignación (`:=`, `=` y compuestos), `while`, `for`, `return`, `break`, `continue` y `use`;
+- expresiones con literales, listas, mapas, llamadas, índices, campos, `when`, `match`, lambdas y `fn` anónimas;
+- patrones para `match`: literales, comodín `_`, variables, listas con `...resto` y mapas con claves.
+
+El parser distingue entre un error recuperable (entrada incompleta, usado por el REPL) y un error definitivo. La bandera `incomplete` permite seguir leyendo líneas en la sesión interactiva.
+
+Las llamadas siempre requieren paréntesis. No hay invocación implícita ni paso de argumentos con `...`; el variádico solo se declara.
+
+## Compilador
+
+El compilador recorre el AST y emite instrucciones para una máquina de pila. Cada función se convierte en una `FunctionProto` con:
+
+- nombre, parámetros, cantidad obligatoria y variádico;
+- cuerpo de instrucciones con posición;
+- índice en la tabla de protos.
+
+Decisiones destacadas:
+
+- **Ámbitos.** Las variables se resuelven en tiempo de compilación; `Get`/`Define`/`Set` llevan el nombre. Los bloques de `when` y los bucles no crean ámbitos léxicos, pero cada iteración de `for` abre un entorno para capturar el valor correcto en cierres.
+- **Cortocircuito.** `and`, `or` y `??` se compilan con saltos; `and`/`or` normalizan el resultado a booleano, `??` solo sustituye `nil`.
+- **Pipelines.** `x |> f(a)` se compila como `f(x, a)`. Si la derecha no es una llamada, se compila como una llamada con `x` como único argumento.
+- **Patrones.** `match` usa `TryPat`/`BindPat` para probar y enlazar sin construir estructuras temporales.
+- **Interpolación.** Cada hueco se convierte en una expresión y se concatena con `ToText`.
+- **`shape`.** Se expande a una función constructora que devuelve un mapa con los campos indicados.
+- **`use`.** Ya no llega al compilador: el cargador lo eliminó.
+
+El compilador también valida nombres duplicados de funciones y variables en el mismo ámbito y produce errores antes de ejecutar.
+
+## Bytecode
+
+Un `.senc` es un archivo binario little-endian con esta estructura:
+
+```
+"SENION01"                  magic (8 bytes)
+u32                         versión de formato (1)
+u32                         número de archivos fuente
+  str nombre                u32 longitud + UTF-8
+  str texto
+u32                         índice de la función raíz
+u32                         número de funciones
+  str nombre
+  u32 nº parámetros
+    str parámetro
+  u32 nº obligatorios
+  u8  variádico
+  pos posición
+  u32 nº instrucciones
+    pos posición
+    u8  opcode + operandos
+```
+
+`ProgramImage` contiene el `SourceMap`, las funciones y la raíz. El bytecode incluye el texto fuente para que los errores de runtime puedan mostrar la línea; esto facilita el diagnóstico a costa de tamaño. Si se quiere reducir, se puede compilar con fuentes vacías en el futuro.
+
+Instrucciones principales:
+
+| Grupo | Instrucciones |
+| --- | --- |
+| Pila y literales | `Lit`, `Pop`, `Dup`, `Get`, `Define`, `Set` |
+| Estructuras | `MakeList`, `MakeMap`, `MakeRange`, `Index`, `SetIndex`, `Field`, `SetField` |
+| Operadores | `Unary`, `Binary` (`Add`, `Sub`, `Mul`, `Div`, `FloorDiv`, `Mod`, `Pow`, comparaciones, `In`, rangos) |
+| Control | `Jump`, `JumpIfFalse`, `JumpIfNotNil` |
+| Funciones | `Call`, `Return`, `MakeClosure`, `HasArg` |
+| Iteración | `IterInit`, `IterNext`, `EnterScope`, `ExitScope` |
+| Patrones | `BindPat`, `TryPat`, `CheckType`, `HasKey`, `ListRest` |
+| Utilidades | `IndexConst`, `Len`, `ToText`, `Fail` |
+
+El decodificador valida magic, versión, conteos y rangos antes de ejecutar. Un `.senc` corrupto o de otra versión se rechaza con un error claro.
+
+## Máquina virtual
+
+La VM es una máquina de pila de un solo hilo.
+
+- **Pila de valores.** Cada función tiene su marco lógico; las instrucciones consumen y producen `Value`.
+- **Entornos.** `Env` es un mapa de nombres a valores con un puntero al entorno padre. Las funciones y cierres capturan el entorno léxico.
+- **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
+- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Los ciclos de `Rc` (por ejemplo, un mapa que se contiene a sí mismo) no se liberan; es una limitación aceptada por la simplicidad.
+- **Llamadas.** `call_value` comprueba la aridad, crea el entorno, enlaza parámetros, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de unos 700 marcos para evitar desbordar la pila nativa.
+- **Iteradores.** `IterState` abstrae listas, texto, mapas y rangos; `for` usa `IterInit`/`IterNext`.
+- **Errores.** `RuntimeError` guarda mensaje y traza. La VM la enriquece con cada marco y la CLI la renderiza con `SourceMap`.
+- **Pruebas.** En modo `test`, `test(nombre, fn)` captura el error, imprime `ok`/`FAIL` y continúa; en modo normal propaga el error.
+- **Aleatoriedad y tiempo.** La VM mantiene el estado del generador pseudoaleatorio y expone relojes del sistema a través de la biblioteca estándar.
+
+### Valores y semántica
+
+- Los enteros son `i64` con comprobación de desbordamiento; los floats son `f64`.
+- Los mapas usan `BTreeMap<String, Value>`, de ahí el orden lexicográfico determinista.
+- Los rangos son perezosos y se materializan al iterarlos o indexarlos.
+- La igualdad entre `int` y `float` es numérica; la igualdad de listas y mapas es estructural.
+- La verdad solo es falsa para `false` y `nil`.
+
+## Biblioteca estándar
+
+`src/builtins/mod.rs` instala cinco grupos en la raíz de la VM y después `net::install` añade HTTP, web y URLs:
+
+| Módulo | Contenido |
+| --- | --- |
+| `core.rs` | `echo`, `print`, conversiones, `len`, `range`, `attempt`, `assert`, `test`, entrada/salida, reloj básico. |
+| `collections.rs` | Listas, mapas, transformación, orden, agregación y mutación. |
+| `text.rs` | Texto, Unicode, recorte, relleno, HTML. |
+| `data.rs` | JSON, CSV y utilidades de mapas. |
+| `system.rs` | Matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y SO. |
+| `net.rs` | Cliente HTTP, servidor web y URLs. |
+
+Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity` y devuelve `VResult<Value>`. Los nombres se registran como globales y, cuando tiene sentido, también dentro de un espacio de nombres (`text.*`, `lists.*`, etc.).
+
+### HTTP cliente
+
+`http.*` no implementa TLS ni HTTP/1.1. Construye argumentos para `curl`, escribe cuerpo y cabeceras en archivos temporales y devuelve un mapa normalizado:
+
+```senion
+{status, ok, body, headers, error?}
+```
+
+Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición.
+
+### Servidor web
+
+`web.serve` usa `std::net::TcpListener` y un bucle secuencial:
+
+1. acepta una conexión;
+2. lee la petición (método, ruta, query, cabeceras, cuerpo);
+3. construye el mapa `req`;
+4. llama al handler;
+5. normaliza la respuesta (`texto`, `nil`, mapa estructurado o mapa JSON);
+6. escribe la respuesta y cierra.
+
+No hay hilos, TLS, HTTP/2, WebSockets ni multipart. Es suficiente para webhooks y APIs pequeñas detrás de un proxy inverso.
+
+## Diagnósticos
+
+`Pos` guarda `file` y `line`. `SourceMap` mantiene los textos y sabe renderizar:
+
+```
+error: undefined name `min`
+  --> tests/collections.test.sen:22
+   |
+   |     assert(min(xs) == 1)
+   |     ^
+```
+
+Las trazas de runtime añaden marcos:
+
+```
+trace:
+  in <lambda> at tests/collections.test.sen:22
+  in sumar at tests/core.test.sen:8
+```
+
+La columna es aproximada: se calcula la indentación de la línea. No hay intervalos de columnas por token.
+
+## Rendimiento y recursos
+
+- Arranque dominado por la carga y compilación del programa; no hay JIT ni caché.
+- El bytecode evita reparsear en `sen exec`, pero sigue siendo interpretado.
+- Los valores pequeños se copian; listas y mapas se comparten por `Rc`.
+- El consumo de memoria depende del programa y de los ciclos de referencia.
+- El servidor atiende una petición a la vez; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
+
+## Pruebas de la implementación
+
+- `tests/*.test.sen`: pruebas del lenguaje y la biblioteca.
+- `cargo test`: pruebas unitarias de lexer, parser, bytecode, valores, JSON y utilidades.
+- `examples/`: programas ejecutables que también se usan como smoke tests (`sen check examples`).
+
+## Cómo añadir una función nativa
+
+1. Añade la función en el módulo adecuado de `src/builtins/`.
+2. Valida la aridad con `arity` y convierte argumentos con los helpers (`text_arg`, `int_arg`, etc.).
+3. Registra el nombre en `globals` y/o en el `namespace`.
+4. Añade una prueba en `tests/*.test.sen`.
+5. Documenta la función en [`biblioteca.md`](biblioteca.md).
+6. Ejecuta `cargo test` y `sen test tests`.
+
+Mantén las funciones pequeñas, sin dependencias externas y con errores que incluyan el nombre de la función.
+
+## Siguiente paso
+
+- [CLI](cli.md)
+- [Biblioteca estándar](biblioteca.md)
+- [Despliegue](despliegue.md)

@@ -1,0 +1,66 @@
+# Bot de Discord por polling de la API REST.
+# 1. Crea una aplicación en https://discord.com/developers/applications
+# 2. Activa el bot, cópialo a tu servidor y dale permiso para leer/escribir.
+# 3. export DISCORD_TOKEN="..." DISCORD_CHANNEL="..."
+# 4. sen run examples/discord-bot.sen
+
+token := os.env("DISCORD_TOKEN", "")
+canal := os.env("DISCORD_CHANNEL", "")
+when token == "" or canal == "" then
+    echo("Faltan DISCORD_TOKEN y DISCORD_CHANNEL.")
+    exit(1)
+end
+
+api := "https://discord.com/api/v10"
+cabeceras := {
+    Authorization: "Bot {token}",
+    "User-Agent": "SenionBot/1.0"
+}
+
+fn enviar(canal_id, contenido)
+    respuesta := http.post_json(
+        "{api}/channels/{canal_id}/messages",
+        {content: contenido},
+        {headers: cabeceras}
+    )
+    when get(respuesta, "id", nil) == nil then
+        echo("No se pudo enviar el mensaje: {respuesta}")
+    end
+end
+
+yo := http.get_json("{api}/users/@me", {headers: cabeceras})
+when get(yo, "id", nil) == nil then
+    echo("No se pudo autenticar el bot: {yo}")
+    exit(1)
+end
+
+echo("Bot {yo.username} escuchando en el canal {canal}... (Ctrl+C para salir)")
+ultimo := ""
+
+while true do
+    url := "{api}/channels/{canal}/messages?limit=20"
+    when ultimo != "" then
+        url = url + "&after={ultimo}"
+    end
+
+    mensajes := http.get_json(url, {headers: cabeceras})
+    when type_of(mensajes) != "list" then
+        echo("Error al leer mensajes: {mensajes}")
+        time.sleep(5000)
+        continue
+    end
+
+    for mensaje in mensajes do
+        ultimo = max(mensaje.id, ultimo)
+    end
+
+    for mensaje in reverse(mensajes) do
+        autor := get(mensaje, "author", {})
+        when get(autor, "id", "") != yo.id and get(autor, "bot", false) != true then
+            contenido := get(mensaje, "content", "")
+            enviar(canal, "Recibido: {contenido}")
+        end
+    end
+
+    time.sleep(2000)
+end

@@ -1,0 +1,312 @@
+# CLI: `sen`
+
+El binario `sen` compila, ejecuta, prueba y administra proyectos Senion. Los mensajes de la CLI y los errores están en inglés; la documentación está en español.
+
+```bash
+sen help
+sen version
+```
+
+Sin argumentos, `sen` imprime la ayuda y termina con código 0.
+
+## Resumen
+
+| Comando | Alias | Descripción |
+| --- | --- | --- |
+| `sen run [archivo\|dir] [args...]` | `r` | Ejecuta un programa o el proyecto actual. |
+| `sen build [archivo\|dir] [-o salida]` | `b` | Compila a bytecode `.senc`. |
+| `sen exec archivo.senc [args...]` | `x` | Ejecuta bytecode compilado. |
+| `sen check [archivo\|dir\|-]` | `c` | Analiza y compila sin ejecutar. |
+| `sen test [ruta...]` | `t` | Ejecuta archivos `*.test.sen`. |
+| `sen repl` | | Sesión interactiva. |
+| `sen new <nombre>` | | Crea un proyecto. |
+| `sen init [nombre]` | | Añade un proyecto al directorio actual. |
+| `sen add <owner/repo[@ref]>` | | Instala y registra un paquete. |
+| `sen install [--force]` | `i` | Instala dependencias registradas. |
+| `sen remove <nombre>` | `rm` | Elimina una dependencia. |
+| `sen list` | `deps` | Lista dependencias. |
+| `sen search <texto>` | | Busca paquetes en GitHub. |
+| `sen doctor` | | Diagnóstico de la instalación. |
+| `sen version` | `-v`, `--version` | Versión y formato de bytecode. |
+| `sen help` | `-h`, `--help` | Ayuda. |
+
+## Resolución del punto de entrada
+
+`sen run`, `sen build` y `sen check` aceptan un archivo, un directorio o nada:
+
+1. Si el argumento es un archivo, se usa tal cual.
+2. Si es un directorio, se busca su entrada de proyecto.
+3. Si no hay argumento, se usa el proyecto del directorio actual.
+
+La entrada de un proyecto es:
+
+1. el archivo indicado por `entry` en `senion.json`, si existe;
+2. `main.sen` en ese directorio.
+
+Si no se encuentra ninguno, la CLI muestra:
+
+```
+error: no Senion entry found; pass a .sen file or run inside a project
+```
+
+## `sen run`
+
+```bash
+sen run                         # proyecto actual
+sen run main.sen
+sen run examples/api.sen
+sen run app.sen -- --puerto 8080
+```
+
+- Compila el archivo (y sus imports) y lo ejecuta en la VM.
+- Los argumentos después del archivo se pasan al programa y están disponibles con `args()` y `os.args()`.
+- `--` antes del primer argumento se ignora; permite separar banderas de la CLI de las del programa.
+- Antes de terminar, si existe una función global `main()` sin parámetros, se llama automáticamente.
+- Código de salida: `0` si termina bien; `1` si hay un error de compilación, runtime o un `panic`.
+
+```bash
+sen run examples/tour.sen
+```
+
+## `sen build`
+
+```bash
+sen build main.sen
+sen build main.sen -o dist/app.senc
+sen build --output app.senc main.sen
+sen build .                     # usa el entry del proyecto
+```
+
+- Opciones: `-o <ruta>` o `--output <ruta>`.
+- Sin `-o`, el destino es el archivo fuente con extensión `.senc`.
+- Solo acepta un archivo de entrada.
+- Imprime el número de instrucciones y el tamaño del bytecode.
+
+```
+built main.senc (412 instructions, 9834 bytes)
+```
+
+El bytecode incluye el programa compilado y los metadatos de diagnóstico. No incluye el código fuente; los mensajes de error en tiempo de ejecución muestran posiciones, no líneas fuente, salvo que se ejecute el `.sen`.
+
+## `sen exec`
+
+```bash
+sen exec main.senc
+sen exec dist/app.senc -- --verbose
+```
+
+Ejecuta un artefacto `.senc` sin compilar. Verifica la cabecera `SENION01` y la versión de formato; un archivo corrupto o de otra versión produce un error.
+
+```bash
+sen build examples/hello.sen
+sen exec examples/hello.senc
+```
+
+## `sen check`
+
+```bash
+sen check
+sen check main.sen
+sen check examples/
+sen check -
+```
+
+- Carga imports, analiza y compila sin ejecutar.
+- Con `-`, lee el código de la entrada estándar y lo analiza como `<stdin>`.
+- Si el argumento es un directorio con proyecto (`senion.json` o `main.sen`), comprueba su entrada.
+- Si es un directorio sin entrada de proyecto, recorre todos los `.sen` y compila cada uno; es lo que usa `sen check examples`.
+- Éxito: imprime `ok <ruta>` y devuelve `0`.
+- Error: imprime el diagnóstico y devuelve `1`.
+
+Útil en editores, hooks de Git y CI:
+
+```bash
+echo 'echo("hola")' | sen check -
+```
+
+## `sen test`
+
+```bash
+sen test
+sen test tests
+sen test tests/core.test.sen
+sen test tests examples
+```
+
+- Sin argumentos, recorre el directorio actual.
+- Con argumentos, acepta archivos y directorios; los directorios se recorren recursivamente.
+- Solo ejecuta archivos cuyo nombre termina en `.test.sen`.
+- Se omiten `sen_modules`, `target` y `.git`.
+- Ordena y elimina duplicados.
+- Cada archivo se carga y compila en modo de prueba; los bloques `test(nombre, fn() ... end)` se ejecutan y se informa `ok` o `FAIL`.
+- Si no encuentra archivos, devuelve `1`.
+- Si todo pasa: `N test(s) passed` y código `0`; si algo falla, resumen con `N passed, M failed` y código `1`.
+
+Formato de salida:
+
+```
+tests/core.test.sen
+  ok   aritmética entera y flotante
+  ok   comparaciones y lógica
+tests/text.test.sen
+  ok   texto básico
+5 test(s) passed
+```
+
+Más detalles en [Pruebas](pruebas.md).
+
+## `sen repl`
+
+```bash
+sen repl
+```
+
+Sesión interactiva que conserva variables y funciones entre fragmentos:
+
+```
+Senion 1.0.0 REPL. :help for help, :quit to exit.
+sen> x := 21
+sen> x * 2
+42
+sen> fn doble(n) -> n * 2
+sen> doble(x)
+42
+```
+
+- El prompt es `sen>`; si una construcción queda incompleta, cambia a `...` y espera más líneas.
+- Los valores no `nil` se imprimen con `inspect()` (el texto se entrecomilla).
+- Los errores se muestran sin terminar la sesión.
+- Cada fragmento se compila en un archivo virtual `<repl:N>`.
+
+Comandos:
+
+| Comando | Efecto |
+| --- | --- |
+| `:help`, `:h` | Muestra la ayuda del REPL. |
+| `:clear` | Descarta la entrada pendiente. |
+| `:vars` | Lista los nombres globales actuales. |
+| `:quit`, `:q`, `:exit` | Sale. |
+
+## `sen new`
+
+```bash
+sen new hola
+sen new paquetes/hola
+```
+
+Crea un proyecto con:
+
+```
+hola/
+├── main.sen
+├── senion.json
+└── tests/
+    └── main.test.sen
+```
+
+- Falla si el directorio existe y no está vacío.
+- El nombre se valida (letras, números, puntos, guiones y guiones bajos).
+- Al terminar muestra los siguientes pasos: `cd`, `sen run main.sen`, `sen test`.
+
+## `sen init`
+
+```bash
+sen init
+sen init mi-bot
+```
+
+Inicializa un proyecto en el directorio actual:
+
+- crea `senion.json` si no existe;
+- crea `main.sen` si no existe (no sobrescribe);
+- crea `tests/main.test.sen` si no existe.
+
+Es seguro ejecutarlo varias veces.
+
+## Paquetes
+
+Referencia completa en [Paquetes y GitHub](paquetes.md).
+
+```bash
+sen add acme/saludos@v1.0.0
+sen install
+sen install --force
+sen list
+sen remove saludos
+sen search telegram
+```
+
+- `sen add` registra la dependencia y clona en `sen_modules/`.
+- `sen install` instala todas las dependencias del manifiesto; `--force` reinstala.
+- `sen list` marca cada dependencia con `ok` (instalada) o `miss` (falta).
+- `sen remove` quita la entrada y borra el directorio.
+- `sen search` consulta el topic `senion-package` en GitHub. Requiere `curl`.
+- `sen add` e `sen install` requieren `git`.
+
+## `sen doctor`
+
+```bash
+sen doctor
+```
+
+Comprueba:
+
+- versión y formato de bytecode;
+- plataforma, arquitectura y familia;
+- ruta del ejecutable y directorio actual;
+- `git`, `curl` y shell;
+- escritura en el directorio temporal;
+- compilación y ejecución de `1 + 1` en la VM.
+
+Si falta `git` o `curl`, muestra una nota con la consecuencia. No falla por su ausencia.
+
+## `sen version`
+
+```bash
+sen version
+sen -v
+```
+
+```
+sen 1.0.0
+bytecode format 1
+```
+
+## Códigos de salida
+
+| Código | Significado |
+| --- | --- |
+| `0` | Éxito. |
+| `1` | Error de compilación, runtime, pruebas fallidas, instalación fallida o comando sin efecto. |
+| `2` | Comando desconocido (se imprime la ayuda). |
+| otro | `exit(n)` del programa (limitado a 0–255). |
+
+## Variables de entorno
+
+| Variable | Uso |
+| --- | --- |
+| `SENION_PATH` | Directorios adicionales para resolver imports, separados por `:` (Unix) o `;` (Windows). |
+| `PATH` | Localiza `sen`, `git`, `curl` y procesos lanzados con `proc.*`. |
+| `HOME` / `USERPROFILE` | `os.home()`, `fs.home()` y el destino por defecto del instalador. |
+| `TMPDIR` / `TEMP` / `TMP` | Directorio temporal para las respuestas HTTP. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Los respetan `curl` y `git`. |
+
+## Flujo de trabajo típico
+
+```bash
+sen new bot
+cd bot
+sen run
+sen check
+sen test
+sen add acme/telegram
+sen build main.sen -o bot.senc
+sen exec bot.senc
+```
+
+## Siguiente paso
+
+- [Instalación](instalacion.md)
+- [El lenguaje](lenguaje.md)
+- [Biblioteca estándar](biblioteca.md)
+- [Paquetes](paquetes.md)

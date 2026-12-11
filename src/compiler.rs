@@ -1,0 +1,662 @@
+use std::rc::Rc;
+
+use crate::ast::*;
+use crate::bytecode::{
+    BinCode, Const, FunctionProto, Instr, Op, Pat, ProgramImage, UnCode,
+};
+use crate::diag::{Diagnostic, PResult, Pos, SourceMap};
+
+/// Compile a fully loaded program. `keep_last_value` is used by the REPL so the
+/// final expression can be printed.
+pub fn compile_program(
+    program: &Program,
+    sources: SourceMap,
+    keep_last_value: bool,
+) -> PResult<ProgramImage> {
+    let mut compiler = Compiler {
+        protos: Vec::new(),
+        temp_counter: 0,
+    };
+    let mut ctx = FnCtx::default();
+    if keep_last_value {
+        compiler.block_value(&mut ctx, &program.stmts)?;
+    } else {
+        compiler.block_stmt(&mut ctx, &program.stmts)?;
+        let pos = program
+            .stmts
+            .first()
+            .map(|s| s.pos)
+            .unwrap_or(Pos { file: 0, line: 1 });
+        ctx.emit(Op::Lit(Const::Nil), pos);
+    }
+    let pos = program
+        .stmts
+        .first()
+        .map(|s| s.pos)
+        .unwrap_or(Pos { file: 0, line: 1 });
+    ctx.emit(Op::Return, pos);
+    let root = compiler.protos.len();
+    compiler.protos.push(Rc::new(FunctionProto {
+        name: "<script>".into(),
+        params: Vec::new(),
+        required: 0,
+        variadic: false,
+        code: ctx.code,
+        pos,
+    }));
+    Ok(ProgramImage {
+        sources,
+        protos: compiler.protos,
+        root,
+    })
+}
+
+/// Compile one function body. Shared by the REPL's incremental compiler and
+/// the normal front end.
+pub fn compile_entry(
+    body: &[Stmt],
+    sources: SourceMap,
+    keep_last_value: bool,
+) -> PResult<ProgramImage> {
+    let program = Program {
+        stmts: body.to_vec(),
+    };
+    compile_program(&program, sources, keep_last_value)
+}
+
+#[derive(Default)]
+struct FnCtx {
+    code: Vec<Instr>,
+    loops: Vec<LoopCtx>,
+}
+
+impl FnCtx {
+    fn emit(&mut self, op: Op, pos: Pos) -> usize {
+        let index = self.code.len();
+        self.code.push(Instr { op, pos });
+        index
+    }
+
+    fn patch(&mut self, index: usize, target: usize) {
+        match &mut self.code[index].op {
+            Op::Jump(a)
+            | Op::JumpIfFalse(a)
+            | Op::JumpIfNotNil(a)
+            | Op::IterNext(a) => *a = target,
+            Op::TryPat(_, a) => *a = target,
+            _ => panic!("attempt to patch a non-jump instruction"),
+        }
+    }
+
+    fn here(&self) -> usize {
+        self.code.len()
+    }
+}
+
+struct LoopCtx {
+    continue_target: usize,
+    scope_per_iteration: bool,
+    break_patches: Vec<usize>,
+}
+
+struct Compiler {
+    protos: Vec<Rc<FunctionProto>>,
+    temp_counter: usize,
+}
+
+impl Compiler {
+    fn fresh_temp(&mut self, hint: &str) -> String {
+        let n = self.temp_counter;
+        self.temp_counter += 1;
+        format!("%{hint}{n}")
+    }
+
+    fn block_stmt(&mut self, ctx: &mut FnCtx, stmts: &[Stmt]) -> PResult<()> {
+        for stmt in stmts {
+            self.stmt(ctx, stmt, false)?;
+        }
+        Ok(())
+    }
+
+    /// Compile a block that should leave one value on the stack.
+    fn block_value(&mut self, ctx: &mut FnCtx, stmts: &[Stmt]) -> PResult<()> {
+        let Some((last, rest)) = stmts.split_last() else {
+            let pos = Pos { file: 0, line: 1 };
+            ctx.emit(Op::Lit(Const::Nil), pos);
+            return Ok(());
+        };
+        for stmt in rest {
+            self.stmt(ctx, stmt, false)?;
+        }
+        self.stmt(ctx, last, true)?;
+        Ok(())
+    }
+
+    fn stmt(&mut self, ctx: &mut FnCtx, stmt: &Stmt, want_value: bool) -> PResult<()> {
+        match &stmt.kind {
+            StmtKind::Fn { name, params, body } => {
+                let idx = self.compile_function(name, params, body, stmt.pos)?;
+                ctx.emit(Op::MakeClosure(idx), stmt.pos);
+                ctx.emit(Op::Define(name.clone()), stmt.pos);
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+            }
+            StmtKind::Define { target, value } => {
+                self.expr(ctx, value)?;
+                ctx.emit(Op::BindPat(to_pat(target)), stmt.pos);
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+            }
+            StmtKind::Assign { target, op, value } => {
+                self.assign(ctx, target, *op, value)?;
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+            }
+            StmtKind::Expr(expr) => {
+                self.expr(ctx, expr)?;
+                if !want_value {
+                    ctx.emit(Op::Pop, stmt.pos);
+                }
+            }
+            StmtKind::While { cond, body } => {
+                self.while_loop(ctx, cond, body, stmt.pos)?;
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+            }
+            StmtKind::For {
+                pattern,
+                iter,
+                body,
+            } => {
+                self.for_loop(ctx, pattern, iter, body, stmt.pos)?;
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+            }
+            StmtKind::Return(value) => {
+                if let Some(value) = value {
+                    self.expr(ctx, value)?;
+                } else {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+                ctx.emit(Op::Return, stmt.pos);
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                }
+            }
+            StmtKind::Break => {
+                let pos = stmt.pos;
+                let loop_ctx = ctx.loops.last_mut().ok_or_else(|| {
+                    Diagnostic::error("`break` can only be used inside a loop", pos)
+                })?;
+                if loop_ctx.scope_per_iteration {
+                    ctx.emit(Op::ExitScope, pos);
+                }
+                let jump = ctx.emit(Op::Jump(0), pos);
+                // Re-borrow, since emitting above borrowed ctx mutably.
+                ctx.loops.last_mut().unwrap().break_patches.push(jump);
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), pos);
+                }
+            }
+            StmtKind::Continue => {
+                let pos = stmt.pos;
+                let (target, scoped) = {
+                    let loop_ctx = ctx.loops.last().ok_or_else(|| {
+                        Diagnostic::error("`continue` can only be used inside a loop", pos)
+                    })?;
+                    (loop_ctx.continue_target, loop_ctx.scope_per_iteration)
+                };
+                if scoped {
+                    ctx.emit(Op::ExitScope, pos);
+                }
+                ctx.emit(Op::Jump(target), pos);
+                if want_value {
+                    ctx.emit(Op::Lit(Const::Nil), pos);
+                }
+            }
+            StmtKind::Use(path) => {
+                return Err(Diagnostic::error(
+                    format!("module `{path}` was not loaded before compilation"),
+                    stmt.pos,
+                ))
+            }
+        }
+        Ok(())
+    }
+
+    fn while_loop(
+        &mut self,
+        ctx: &mut FnCtx,
+        cond: &Expr,
+        body: &[Stmt],
+        pos: Pos,
+    ) -> PResult<()> {
+        let start = ctx.here();
+        self.expr(ctx, cond)?;
+        let exit = ctx.emit(Op::JumpIfFalse(0), pos);
+        ctx.loops.push(LoopCtx {
+            continue_target: start,
+            scope_per_iteration: false,
+            break_patches: Vec::new(),
+        });
+        let result = self.block_stmt(ctx, body);
+        let loop_ctx = ctx.loops.pop().unwrap();
+        result?;
+        ctx.emit(Op::Jump(start), pos);
+        let end = ctx.here();
+        ctx.patch(exit, end);
+        for patch in loop_ctx.break_patches {
+            ctx.patch(patch, end);
+        }
+        Ok(())
+    }
+
+    fn for_loop(
+        &mut self,
+        ctx: &mut FnCtx,
+        pattern: &Pattern,
+        iter: &Expr,
+        body: &[Stmt],
+        pos: Pos,
+    ) -> PResult<()> {
+        self.expr(ctx, iter)?;
+        ctx.emit(Op::IterInit, pos);
+        let start = ctx.here();
+        let exhausted = ctx.emit(Op::IterNext(0), pos);
+        ctx.emit(Op::EnterScope, pos);
+        ctx.emit(Op::BindPat(to_pat(pattern)), pos);
+        ctx.loops.push(LoopCtx {
+            continue_target: start,
+            scope_per_iteration: true,
+            break_patches: Vec::new(),
+        });
+        let result = self.block_stmt(ctx, body);
+        let loop_ctx = ctx.loops.pop().unwrap();
+        result?;
+        ctx.emit(Op::ExitScope, pos);
+        ctx.emit(Op::Jump(start), pos);
+        let cleanup = ctx.here();
+        ctx.patch(exhausted, cleanup);
+        ctx.emit(Op::Pop, pos); // iterator
+        for patch in loop_ctx.break_patches {
+            ctx.patch(patch, cleanup);
+        }
+        Ok(())
+    }
+
+    fn assign(
+        &mut self,
+        ctx: &mut FnCtx,
+        target: &Expr,
+        op: AssignOp,
+        value: &Expr,
+    ) -> PResult<()> {
+        match &target.kind {
+            ExprKind::Ident(name) => {
+                match op {
+                    AssignOp::Set => {
+                        self.expr(ctx, value)?;
+                        ctx.emit(Op::Set(name.clone()), target.pos);
+                    }
+                    other => {
+                        ctx.emit(Op::Get(name.clone()), target.pos);
+                        self.expr(ctx, value)?;
+                        ctx.emit(Op::Binary(bin_code(other, target.pos)?), target.pos);
+                        ctx.emit(Op::Set(name.clone()), target.pos);
+                    }
+                }
+            }
+            ExprKind::Index { obj, index } => {
+                let obj_t = self.fresh_temp("obj");
+                let idx_t = self.fresh_temp("idx");
+                self.expr(ctx, obj)?;
+                ctx.emit(Op::Define(obj_t.clone()), target.pos);
+                self.expr(ctx, index)?;
+                ctx.emit(Op::Define(idx_t.clone()), target.pos);
+                if op == AssignOp::Set {
+                    ctx.emit(Op::Get(obj_t), target.pos);
+                    ctx.emit(Op::Get(idx_t), target.pos);
+                    self.expr(ctx, value)?;
+                    ctx.emit(Op::SetIndex, target.pos);
+                } else {
+                    let val_t = self.fresh_temp("val");
+                    ctx.emit(Op::Get(obj_t.clone()), target.pos);
+                    ctx.emit(Op::Get(idx_t.clone()), target.pos);
+                    ctx.emit(Op::Index, target.pos);
+                    self.expr(ctx, value)?;
+                    ctx.emit(Op::Binary(bin_code(op, target.pos)?), target.pos);
+                    ctx.emit(Op::Define(val_t.clone()), target.pos);
+                    ctx.emit(Op::Get(obj_t), target.pos);
+                    ctx.emit(Op::Get(idx_t), target.pos);
+                    ctx.emit(Op::Get(val_t), target.pos);
+                    ctx.emit(Op::SetIndex, target.pos);
+                }
+            }
+            ExprKind::Field { obj, name } => {
+                let obj_t = self.fresh_temp("obj");
+                self.expr(ctx, obj)?;
+                ctx.emit(Op::Define(obj_t.clone()), target.pos);
+                if op == AssignOp::Set {
+                    ctx.emit(Op::Get(obj_t), target.pos);
+                    self.expr(ctx, value)?;
+                    ctx.emit(Op::SetField(name.clone()), target.pos);
+                } else {
+                    let val_t = self.fresh_temp("val");
+                    ctx.emit(Op::Get(obj_t.clone()), target.pos);
+                    ctx.emit(Op::Field(name.clone()), target.pos);
+                    self.expr(ctx, value)?;
+                    ctx.emit(Op::Binary(bin_code(op, target.pos)?), target.pos);
+                    ctx.emit(Op::Define(val_t.clone()), target.pos);
+                    ctx.emit(Op::Get(obj_t), target.pos);
+                    ctx.emit(Op::Get(val_t), target.pos);
+                    ctx.emit(Op::SetField(name.clone()), target.pos);
+                }
+            }
+            _ => {
+                return Err(Diagnostic::error(
+                    "invalid assignment target",
+                    target.pos,
+                ))
+            }
+        }
+        Ok(())
+    }
+
+    fn expr(&mut self, ctx: &mut FnCtx, expr: &Expr) -> PResult<()> {
+        match &expr.kind {
+            ExprKind::Lit(lit) => {
+                ctx.emit(Op::Lit(to_const(lit)), expr.pos);
+            }
+            ExprKind::Interp(parts) => {
+                if parts.is_empty() {
+                    ctx.emit(Op::Lit(Const::Text(String::new())), expr.pos);
+                    return Ok(());
+                }
+                for (i, part) in parts.iter().enumerate() {
+                    match part {
+                        InterpPart::Text(text) => {
+                            ctx.emit(Op::Lit(Const::Text(text.clone())), expr.pos);
+                        }
+                        InterpPart::Expr(e) => {
+                            self.expr(ctx, e)?;
+                            ctx.emit(Op::ToText, e.pos);
+                        }
+                    }
+                    if i > 0 {
+                        ctx.emit(Op::Binary(BinCode::Add), expr.pos);
+                    }
+                }
+            }
+            ExprKind::List(items) => {
+                for item in items {
+                    self.expr(ctx, item)?;
+                }
+                ctx.emit(Op::MakeList(items.len()), expr.pos);
+            }
+            ExprKind::Map(entries) => {
+                let keys = entries.iter().map(|(k, _)| k.clone()).collect();
+                for (_, value) in entries {
+                    self.expr(ctx, value)?;
+                }
+                ctx.emit(Op::MakeMap(keys), expr.pos);
+            }
+            ExprKind::Ident(name) => {
+                ctx.emit(Op::Get(name.clone()), expr.pos);
+            }
+            ExprKind::Lambda { params, body } => {
+                let idx = self.compile_function("<lambda>", params, body, expr.pos)?;
+                ctx.emit(Op::MakeClosure(idx), expr.pos);
+            }
+            ExprKind::Call { callee, args } => {
+                self.expr(ctx, callee)?;
+                for arg in args {
+                    self.expr(ctx, arg)?;
+                }
+                ctx.emit(Op::Call(args.len()), expr.pos);
+            }
+            ExprKind::Index { obj, index } => {
+                self.expr(ctx, obj)?;
+                self.expr(ctx, index)?;
+                ctx.emit(Op::Index, expr.pos);
+            }
+            ExprKind::Field { obj, name } => {
+                self.expr(ctx, obj)?;
+                ctx.emit(Op::Field(name.clone()), expr.pos);
+            }
+            ExprKind::Unary { op, expr: inner } => {
+                self.expr(ctx, inner)?;
+                ctx.emit(
+                    Op::Unary(match op {
+                        UnOp::Neg => UnCode::Neg,
+                        UnOp::Not => UnCode::Not,
+                    }),
+                    expr.pos,
+                );
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                match op {
+                    BinOp::And | BinOp::Or => {
+                        self.short_circuit(ctx, *op, lhs, rhs, expr.pos)?;
+                    }
+                    BinOp::Coalesce => {
+                        self.expr(ctx, lhs)?;
+                        let done = ctx.emit(Op::JumpIfNotNil(0), expr.pos);
+                        self.expr(ctx, rhs)?;
+                        let end = ctx.here();
+                        ctx.patch(done, end);
+                    }
+                    other => {
+                        self.expr(ctx, lhs)?;
+                        self.expr(ctx, rhs)?;
+                        let code = BinCode::from_ast(*other).ok_or_else(|| {
+                            Diagnostic::error("unsupported binary operator", expr.pos)
+                        })?;
+                        ctx.emit(Op::Binary(code), expr.pos);
+                    }
+                }
+            }
+            ExprKind::When {
+                branches,
+                otherwise,
+            } => {
+                let mut end_jumps = Vec::new();
+                for branch in branches {
+                    self.expr(ctx, &branch.cond)?;
+                    let next = ctx.emit(Op::JumpIfFalse(0), branch.cond.pos);
+                    self.block_value(ctx, &branch.body)?;
+                    end_jumps.push(ctx.emit(Op::Jump(0), branch.cond.pos));
+                    let here = ctx.here();
+                    ctx.patch(next, here);
+                }
+                if let Some(otherwise) = otherwise {
+                    self.block_value(ctx, otherwise)?;
+                } else {
+                    ctx.emit(Op::Lit(Const::Nil), expr.pos);
+                }
+                let end = ctx.here();
+                for jump in end_jumps {
+                    ctx.patch(jump, end);
+                }
+            }
+            ExprKind::Match {
+                subject,
+                cases,
+                otherwise,
+            } => {
+                let temp = self.fresh_temp("match");
+                self.expr(ctx, subject)?;
+                ctx.emit(Op::Define(temp.clone()), expr.pos);
+                let mut end_jumps = Vec::new();
+                for case in cases {
+                    ctx.emit(Op::Get(temp.clone()), case.pattern.pos);
+                    let fail = ctx.emit(Op::TryPat(to_pat(&case.pattern), 0), case.pattern.pos);
+                    let mut nexts = vec![fail];
+                    if let Some(guard) = &case.guard {
+                        self.expr(ctx, guard)?;
+                        nexts.push(ctx.emit(Op::JumpIfFalse(0), guard.pos));
+                    }
+                    self.block_value(ctx, &case.body)?;
+                    end_jumps.push(ctx.emit(Op::Jump(0), case.pattern.pos));
+                    let here = ctx.here();
+                    for next in nexts {
+                        ctx.patch(next, here);
+                    }
+                }
+                if let Some(otherwise) = otherwise {
+                    self.block_value(ctx, otherwise)?;
+                } else {
+                    ctx.emit(
+                        Op::Fail("no match case matched the value".into()),
+                        expr.pos,
+                    );
+                }
+                let end = ctx.here();
+                for jump in end_jumps {
+                    ctx.patch(jump, end);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn short_circuit(
+        &mut self,
+        ctx: &mut FnCtx,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        pos: Pos,
+    ) -> PResult<()> {
+        match op {
+            BinOp::And => {
+                self.expr(ctx, lhs)?;
+                let false_jump = ctx.emit(Op::JumpIfFalse(0), pos);
+                self.expr(ctx, rhs)?;
+                let rhs_false = ctx.emit(Op::JumpIfFalse(0), pos);
+                ctx.emit(Op::Lit(Const::Bool(true)), pos);
+                let end_jump = ctx.emit(Op::Jump(0), pos);
+                let false_at = ctx.here();
+                ctx.patch(false_jump, false_at);
+                ctx.patch(rhs_false, false_at);
+                ctx.emit(Op::Lit(Const::Bool(false)), pos);
+                let end = ctx.here();
+                ctx.patch(end_jump, end);
+            }
+            BinOp::Or => {
+                self.expr(ctx, lhs)?;
+                let lhs_false = ctx.emit(Op::JumpIfFalse(0), pos);
+                ctx.emit(Op::Lit(Const::Bool(true)), pos);
+                let true_end = ctx.emit(Op::Jump(0), pos);
+                let rhs_at = ctx.here();
+                ctx.patch(lhs_false, rhs_at);
+                self.expr(ctx, rhs)?;
+                let rhs_false = ctx.emit(Op::JumpIfFalse(0), pos);
+                ctx.emit(Op::Lit(Const::Bool(true)), pos);
+                let rhs_true_end = ctx.emit(Op::Jump(0), pos);
+                let false_at = ctx.here();
+                ctx.patch(rhs_false, false_at);
+                ctx.emit(Op::Lit(Const::Bool(false)), pos);
+                let end = ctx.here();
+                ctx.patch(true_end, end);
+                ctx.patch(rhs_true_end, end);
+            }
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    fn compile_function(
+        &mut self,
+        name: &str,
+        params: &[Param],
+        body: &[Stmt],
+        pos: Pos,
+    ) -> PResult<usize> {
+        let variadic = params.last().map(|p| p.variadic).unwrap_or(false);
+        let fixed = if variadic {
+            params.len().saturating_sub(1)
+        } else {
+            params.len()
+        };
+        let required = params
+            .iter()
+            .take(fixed)
+            .position(|p| p.default.is_some())
+            .unwrap_or(fixed);
+        let mut ctx = FnCtx::default();
+        for (i, param) in params.iter().take(fixed).enumerate() {
+            if let Some(default) = &param.default {
+                ctx.emit(Op::HasArg(i), pos);
+                ctx.emit(Op::Unary(UnCode::Not), pos);
+                let missing = ctx.emit(Op::JumpIfFalse(0), pos);
+                self.expr(&mut ctx, default)?;
+                ctx.emit(Op::Define(param.name.clone()), pos);
+                let after = ctx.here();
+                ctx.patch(missing, after);
+            }
+        }
+        self.block_value(&mut ctx, body)?;
+        ctx.emit(Op::Return, pos);
+        let index = self.protos.len();
+        self.protos.push(Rc::new(FunctionProto {
+            name: name.to_string(),
+            params: params.iter().map(|p| p.name.clone()).collect(),
+            required,
+            variadic,
+            code: ctx.code,
+            pos,
+        }));
+        Ok(index)
+    }
+}
+
+fn to_const(lit: &Lit) -> Const {
+    match lit {
+        Lit::Nil => Const::Nil,
+        Lit::Bool(b) => Const::Bool(*b),
+        Lit::Int(n) => Const::Int(*n),
+        Lit::Float(f) => Const::Float(*f),
+        Lit::Text(s) => Const::Text(s.clone()),
+    }
+}
+
+fn to_pat(pattern: &Pattern) -> Pat {
+    match &pattern.kind {
+        PatternKind::Wildcard => Pat::Wildcard,
+        PatternKind::Bind(name) => Pat::Bind(name.clone()),
+        PatternKind::Lit(lit) => Pat::Lit(to_const(lit)),
+        PatternKind::List { items, rest } => Pat::List {
+            items: items.iter().map(to_pat).collect(),
+            rest: rest.as_ref().map(|p| Box::new(to_pat(p))),
+        },
+        PatternKind::Map { entries } => Pat::Map {
+            entries: entries
+                .iter()
+                .map(|(key, pattern)| (key.clone(), to_pat(pattern)))
+                .collect(),
+        },
+    }
+}
+
+fn bin_code(op: AssignOp, pos: Pos) -> PResult<BinCode> {
+    Ok(match op {
+        AssignOp::Add => BinCode::Add,
+        AssignOp::Sub => BinCode::Sub,
+        AssignOp::Mul => BinCode::Mul,
+        AssignOp::Div => BinCode::Div,
+        AssignOp::FloorDiv => BinCode::FloorDiv,
+        AssignOp::Mod => BinCode::Mod,
+        AssignOp::Pow => BinCode::Pow,
+        AssignOp::Set => {
+            return Err(Diagnostic::error(
+                "internal compiler error: compound assignment expected",
+                pos,
+            ))
+        }
+    })
+}
