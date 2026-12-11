@@ -13,12 +13,12 @@
 #   SENION_BIN        explicit binary to install
 #   SENION_FORCE_BUILD=1  skip local/download and build with Cargo
 #   SENION_NO_BUILD=1     fail instead of building
-#   SENION_REPO       GitHub repository (default: senion-lang/senion)
+#   SENION_REPO       GitHub repository (default: Neveloopp/senion)
 
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-REPO=${SENION_REPO:-senion-lang/senion}
+REPO=${SENION_REPO:-Neveloopp/senion}
 DEST=${SENION_INSTALL:-${HOME:-.}/.local/bin}
 
 info() { printf '%s\n' "$*"; }

@@ -39,7 +39,7 @@ Para hacerlo permanente, añade esa línea a `~/.bashrc`, `~/.zshrc` o el perfil
 ## Instalación desde un clon del repositorio
 
 ```bash
-git clone https://github.com/senion-lang/senion.git
+git clone https://github.com/Neveloopp/senion.git
 cd senion
 ./install.sh
 sen doctor
@@ -66,7 +66,7 @@ sen version
 Si el repositorio está publicado y tiene releases:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/senion-lang/senion/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Neveloopp/senion/main/install.sh | sh
 ```
 
 El script detecta el sistema operativo y la arquitectura, descarga el binario de la release correspondiente si existe y, si no, intenta compilar el código fuente.
@@ -80,7 +80,7 @@ El script detecta el sistema operativo y la arquitectura, descarga el binario de
 | `SENION_BIN` | Ruta a un binario concreto; omite la detección y las descargas. |
 | `SENION_FORCE_BUILD=1` | Ignora binarios incluidos y descargas; compila con Cargo. |
 | `SENION_NO_BUILD=1` | Falla si no hay binario o descarga disponible, en lugar de compilar. |
-| `SENION_REPO` | Repositorio de GitHub para las descargas. Por defecto `senion-lang/senion`. |
+| `SENION_REPO` | Repositorio de GitHub para las descargas. Por defecto `Neveloopp/senion`. |
 
 Ejemplos:
 

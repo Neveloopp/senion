@@ -6,7 +6,7 @@ Senion ejecuta código con los permisos del usuario que lanza `sen`. No hay sand
 
 Si encuentras un problema de seguridad, evita abrir un issue público con detalles explotables. Contacta de forma privada a los mantenedores del repositorio original:
 
-<https://github.com/senion-lang/senion/security/advisories/new>
+<https://github.com/Neveloopp/senion/security/advisories/new>
 
 Incluye:
 

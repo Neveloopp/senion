@@ -12,7 +12,7 @@ Gracias por querer mejorar Senion. El proyecto es deliberadamente pequeño: un c
 ## Entorno
 
 ```bash
-git clone https://github.com/senion-lang/senion.git
+git clone https://github.com/Neveloopp/senion.git
 cd senion
 cargo test
 cargo build

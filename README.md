@@ -30,7 +30,7 @@ Puedes usar, modificar, redistribuir y vender Senion, en código fuente o binari
 
 - Licencia: [`LICENSE`](LICENSE)
 - Atribución: [`NOTICE`](NOTICE)
-- Repositorio original: <https://github.com/senion-lang/senion>
+- Repositorio original: <https://github.com/Neveloopp/senion>
 
 La atribución debe aparecer en las copias y redistribuciones, incluida la documentación y los binarios. Si publicas una versión modificada, indica tus cambios y no la presentes como la versión oficial.
 
@@ -50,7 +50,7 @@ La atribución debe aparecer en las copias y redistribuciones, incluida la docum
 ### Desde un clon del repositorio
 
 ```bash
-git clone https://github.com/senion-lang/senion.git
+git clone https://github.com/Neveloopp/senion.git
 cd senion
 ./install.sh
 sen doctor
@@ -69,7 +69,7 @@ sen doctor
 
 El zip contiene una carpeta `senion/`. Al descomprimirlo, las rutas de la documentación (`docs/...`, `examples/...`, `src/...`) son las de esa carpeta del repositorio, no rutas internas de un archivo comprimido. El binario Linux x86_64 ya está en `bin/sen`; en otras plataformas, `install.sh` descarga el artefacto de la release o compila con Cargo.
 
-Las URLs de esta documentación usan `senion-lang/senion` como repositorio canónico. Si publicas una copia en otro repositorio, actualiza las URLs o define `SENION_REPO=tu-usuario/tu-repo` al instalar.
+Las URLs de esta documentación usan `Neveloopp/senion` como repositorio canónico. Si publicas una copia en otro repositorio, actualiza las URLs o define `SENION_REPO=tu-usuario/tu-repo` al instalar.
 
 ### Con Cargo
 
@@ -230,7 +230,7 @@ El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el nú
 **Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, zero external Rust dependencies, a bytecode format, a batteries-included standard library, and GitHub as the package registry.
 
 ```bash
-git clone https://github.com/senion-lang/senion.git
+git clone https://github.com/Neveloopp/senion.git
 cd senion
 ./install.sh
 sen doctor

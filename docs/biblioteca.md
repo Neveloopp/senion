@@ -427,7 +427,7 @@ Respuesta de `http.get/post/...`:
 Si curl falla antes de obtener respuesta: `{status: 0, ok: false, body: "", error: "..."}`. `get_json` y `post_json` devuelven directamente el valor JSON; si el cuerpo no es JSON, lanzan un error.
 
 ```senion
-respuesta := http.get("https://api.github.com/repos/senion-lang/senion", {
+respuesta := http.get("https://api.github.com/repos/Neveloopp/senion", {
     headers: {Accept: "application/vnd.github+json"},
     timeout: 15
 })
