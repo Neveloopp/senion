@@ -4,11 +4,11 @@ Senion está pensado para servicios pequeños: un webhook de WhatsApp, un bot de
 
 ## Modelo de ejecución
 
-- El servidor HTTP (`web.serve`) es **bloqueante y single-threaded**: atiende una petición a la vez.
+- El servidor HTTP (`web.serve`) lee peticiones en hilos de trabajo, pero ejecuta los handlers de uno en uno en la VM.
 - Los bots por polling ejecutan un bucle infinito con `while true` y `sleep`.
 - No hay HTTPS, HTTP/2, WebSockets ni multipart en la biblioteca estándar.
 - Para producción, coloca el proceso detrás de un proxy inverso que gestione TLS y límites.
-- El binario `sen` es estático en Linux x86_64 y no necesita runtime.
+- El binario `sen` no necesita runtime; los binarios publicados son estáticos donde la plataforma lo permite.
 
 ## Estructura recomendada
 
@@ -83,21 +83,15 @@ sudo journalctl -u mi-bot -f
 
 Ajusta `ReadWritePaths` si el programa escribe archivos. `PrivateTmp=true` es seguro: las respuestas HTTP usan el directorio temporal y se limpian por petición.
 
-### Bytecode en producción
+### Código en producción
 
-Puedes compilar en el servidor o en CI:
-
-```bash
-sen build main.sen -o app.senc
-```
-
-y ejecutar:
+El único artefacto es el código `.sen`. Copia el proyecto y ejecútalo directamente:
 
 ```ini
-ExecStart=/opt/mi-bot/bin/sen exec /opt/mi-bot/app/app.senc
+ExecStart=/opt/mi-bot/bin/sen run /opt/mi-bot/app/main.sen
 ```
 
-Ventajas: no se recompila al arrancar y no se necesita el código fuente en el servidor. Ten en cuenta que el `.senc` incluye el texto fuente para los diagnósticos; si eso no es deseable, protege el archivo con permisos.
+No hay paso de compilación ni archivos que se puedan quedar obsoletos. Senion compila en memoria al arrancar; si el código fuente no debe estar en el servidor, protege el directorio con permisos, porque no existe un formato compilado separado.
 
 ## Proxy inverso
 
@@ -163,7 +157,7 @@ Configura el chequeo en el proveedor o en el proxy. No ejecutes trabajo costoso 
 
 Dos estrategias:
 
-1. **Long polling** (ejemplo `examples/telegram-bot.sen`): no necesita dominio ni certificado; el proceso consulta `getUpdates`.
+1. **Long polling** (ejemplo `examples/telegram-bot.sen`): no necesita dominio ni certificado; el proceso consulta `getUpdates`. El timeout de `curl` debe superar el tiempo de espera de Telegram: con `getUpdates?timeout=30`, usa `{timeout: 45}`. Si ambos valen 30, la petición se corta justo antes de que llegue la respuesta.
 2. **Webhook**: expón una ruta con `web.serve` y registra la URL con `setWebhook`.
 
 ```senion
@@ -173,10 +167,12 @@ web.serve(8080, fn(req)
     end
 
     update := json.parse(req.body)
-    when has(update, "message") then
-        chat := update.message.chat.id
-        texto := update.message.text ?? ""
-        http.post_json("https://api.telegram.org/bot{os.env(\"TELEGRAM_TOKEN\")}/sendMessage", {
+    mensaje := update?.["message"]
+    when mensaje != nil then
+        chat := mensaje.chat.id
+        texto := mensaje?.text ?? ""
+        token := os.env("TELEGRAM_TOKEN")
+        http.post_json("https://api.telegram.org/bot{token}/sendMessage", {
             chat_id: chat,
             text: "Recibido: {texto}"
         })
@@ -201,7 +197,7 @@ when req.method == "GET" and req.query["hub.mode"] == "subscribe" then
 end
 ```
 
-Para mensajes entrantes, responde siempre `200` rápido y procesa después; WhatsApp reintenta si tardas o devuelves error. Como el servidor es secuencial, evita llamadas lentas dentro del handler.
+Para mensajes entrantes, responde siempre `200` rápido y procesa después; WhatsApp reintenta si tardas o devuelves error. Los handlers se ejecutan de uno en uno, así que evita llamadas lentas dentro del handler.
 
 ## Bot de Discord
 
@@ -212,18 +208,39 @@ El ejemplo usa la API REST con un token de bot y polling. Para producción, cons
 - no registrar el token en logs;
 - ejecutar una sola instancia para no duplicar respuestas.
 
+## Cierres en servicios de larga duración
+
+Cada petición crea un marco nuevo para el handler. El runtime libera ese marco cuando sus cierres dejan de ser accesibles, incluido el caso habitual de una función auxiliar guardada en el propio marco (`f := x -> ...`). Aun así, un cierre que escapa del marco y se guarda en una estructura global mantiene vivo el marco mientras exista; los ciclos entre cierres mutuamente recursivos que escapan pueden retener memoria.
+
+Para servidores y bots que corren durante días:
+
+- define las funciones auxiliares en el nivel superior o fuera del handler;
+- evita crear y guardar cierres nuevos en estructuras globales en cada petición;
+- si necesitas estado compartido, usa un mapa global con datos, no funciones.
+
+```senion
+fn responder(req)
+    return web.json({ok: true, ruta: req.path})
+end
+
+web.serve(8080, responder, {host: "127.0.0.1"})
+```
+
 ## Docker
 
 `Dockerfile` mínimo:
 
 ```dockerfile
-FROM debian:bookworm-slim
+FROM rust:1 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release
 
+FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl git \
     && rm -rf /var/lib/apt/lists/*
-
-COPY bin/sen /usr/local/bin/sen
+COPY --from=build /src/target/release/sen /usr/local/bin/sen
 WORKDIR /app
 COPY app/ /app/
 
@@ -235,9 +252,15 @@ CMD ["sen", "run", "main.sen"]
 El binario musl también funciona en `scratch` o `alpine`, pero necesitas `curl` y certificados para HTTPS:
 
 ```dockerfile
+FROM rust:1-alpine AS build
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+COPY . .
+RUN cargo build --release
+
 FROM alpine:3.20
 RUN apk add --no-cache curl ca-certificates
-COPY bin/sen /usr/local/bin/sen
+COPY --from=build /src/target/release/sen /usr/local/bin/sen
 WORKDIR /app
 COPY app/ /app/
 CMD ["sen", "run", "main.sen"]
@@ -265,16 +288,20 @@ Con systemd:
 
 ```bash
 sudo systemctl stop mi-bot
-sudo install -m 755 sen /opt/mi-bot/bin/sen
+sudo install -m 755 /ruta/al/sen-nuevo /opt/mi-bot/bin/sen
 sudo systemctl start mi-bot
 ```
+
+También puedes ejecutar `sen upgrade` para que el instalador actualice el binario en su propia carpeta.
 
 ## Capacidad y límites
 
 | Recurso | Límite práctico |
 | --- | --- |
-| Peticiones simultáneas | 1 por proceso (secuencial). |
-| Tamaño de cuerpo | Limitado por la lectura del servidor; no hay límite configurable. |
+| Conexiones simultáneas | 128 por defecto (`max_connections`). |
+| Handlers simultáneos | 1 por proceso (secuencial). |
+| Tamaño de cuerpo | 16 MB por defecto (`max_body`). |
+| Espera de cabeceras | 5 s por defecto (`read_timeout`). |
 | TLS | Delegado al proxy. |
 | WebSockets | No soportado. |
 | Multipart | No soportado; parsea el cuerpo manualmente si es necesario. |

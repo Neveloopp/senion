@@ -1,12 +1,11 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::bytecode::{
-    BinCode, Const, FunctionProto, Op, Pat, ProgramImage, TypeTag, UnCode,
-};
+use crate::bytecode::{BinCode, Const, FunctionProto, Op, Pat, ProgramImage, TypeTag, UnCode};
 use crate::diag::{RuntimeError, SourceMap, TraceFrame, VResult};
 use crate::value::{Closure, Env, EnvRef, IterState, RangeValue, Value};
 
@@ -27,6 +26,10 @@ pub struct Vm {
     pub max_call_depth: usize,
     call_depth: usize,
     current_protos: Rc<Vec<Rc<FunctionProto>>>,
+    /// Environments of the active call frames. Used to decide whether a
+    /// closing frame is still reachable from outside before breaking closure
+    /// cycles.
+    active_envs: Vec<EnvRef>,
     rng_state: u64,
     pub started: Instant,
 }
@@ -55,6 +58,7 @@ impl Vm {
             max_call_depth: 700,
             call_depth: 0,
             current_protos: Rc::new(Vec::new()),
+            active_envs: Vec::new(),
             rng_state: if seed == 0 { 0x9e3779b97f4a7c15 } else { seed },
             started: Instant::now(),
         };
@@ -191,16 +195,150 @@ impl Vm {
                 Env::define(&env, name.clone(), Value::list(rest));
             }
         }
+        let frame_env = env.clone();
         let previous = self.current_protos.clone();
         self.current_protos = closure.protos.clone();
         self.call_depth += 1;
-        let result = self.exec(proto, env, argc);
+        self.active_envs.push(frame_env.clone());
+        let result = match catch_unwind(AssertUnwindSafe(|| self.exec(proto, env, argc))) {
+            Ok(result) => result,
+            Err(_) => Err(RuntimeError::new(format!(
+                "function `{}` panicked",
+                closure.proto.name
+            ))),
+        };
+        self.active_envs.pop();
         self.call_depth -= 1;
         self.current_protos = previous;
+        self.release_scope(&frame_env, result.as_ref().ok());
         result
     }
 
-    fn exec(&mut self, proto: &Rc<FunctionProto>, start_env: EnvRef, argc: usize) -> VResult<Value> {
+    /// True when `target` appears in the lexical parent chain of `env`.
+    fn env_chain_contains(env: &EnvRef, target: &EnvRef) -> bool {
+        let mut current = Some(env.clone());
+        while let Some(env) = current {
+            if Rc::ptr_eq(&env, target) {
+                return true;
+            }
+            current = env.borrow().parent.clone();
+        }
+        false
+    }
+
+    /// True when `value` can reach `target` through closures, lists, maps or
+    /// iterators. Used to decide whether a closing scope still has external
+    /// references and therefore cannot be cleared.
+    fn value_holds_target(value: &Value, target: &EnvRef, visited: &mut HashSet<usize>) -> bool {
+        match value {
+            Value::Closure(closure) => {
+                if Self::env_chain_contains(&closure.env, target) {
+                    return true;
+                }
+                Self::env_holds_target(&closure.env, target, visited)
+            }
+            Value::List(items) => {
+                let ptr = Rc::as_ptr(items) as *const () as usize;
+                if !visited.insert(ptr) {
+                    return false;
+                }
+                items
+                    .borrow()
+                    .iter()
+                    .any(|item| Self::value_holds_target(item, target, visited))
+            }
+            Value::Map(map) => {
+                let ptr = Rc::as_ptr(map) as *const () as usize;
+                if !visited.insert(ptr) {
+                    return false;
+                }
+                map.borrow()
+                    .values()
+                    .any(|item| Self::value_holds_target(item, target, visited))
+            }
+            Value::Iter(iterator) => {
+                let ptr = Rc::as_ptr(iterator) as *const () as usize;
+                if !visited.insert(ptr) {
+                    return false;
+                }
+                let iterator = iterator.borrow();
+                match &*iterator {
+                    IterState::List { data, .. } => data
+                        .iter()
+                        .any(|item| Self::value_holds_target(item, target, visited)),
+                    IterState::Map { entries, .. } => entries
+                        .iter()
+                        .any(|(_, item)| Self::value_holds_target(item, target, visited)),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn env_holds_target(env: &EnvRef, target: &EnvRef, visited: &mut HashSet<usize>) -> bool {
+        let ptr = Rc::as_ptr(env) as *const () as usize;
+        if !visited.insert(ptr) {
+            return false;
+        }
+        if Rc::ptr_eq(env, target) {
+            return true;
+        }
+        let (values, parent) = {
+            let env = env.borrow();
+            (
+                env.vars.values().cloned().collect::<Vec<_>>(),
+                env.parent.clone(),
+            )
+        };
+        if values
+            .iter()
+            .any(|value| Self::value_holds_target(value, target, visited))
+        {
+            return true;
+        }
+        match parent {
+            Some(parent) => Self::env_holds_target(&parent, target, visited),
+            None => false,
+        }
+    }
+
+    /// Break the reference cycle a scope can form with closures defined in it.
+    /// If a closure that captures the scope is still reachable from a root,
+    /// the scope is kept intact; otherwise its bindings are cleared so the
+    /// frame can be freed.
+    fn release_scope(&self, scope: &EnvRef, escaped: Option<&Value>) {
+        if Rc::ptr_eq(scope, &self.root) || !scope.borrow().captured {
+            return;
+        }
+        let mut visited = HashSet::new();
+        for active in &self.active_envs {
+            if Rc::ptr_eq(active, scope) {
+                continue;
+            }
+            if Self::env_holds_target(active, scope, &mut visited) {
+                return;
+            }
+        }
+        if Self::env_holds_target(&self.root, scope, &mut visited) {
+            return;
+        }
+        if let Some(value) = escaped {
+            if Self::value_holds_target(value, scope, &mut visited) {
+                return;
+            }
+        }
+        let mut scope = scope.borrow_mut();
+        scope.vars.clear();
+        scope.parent = None;
+    }
+
+    fn exec(
+        &mut self,
+        proto: &Rc<FunctionProto>,
+        start_env: EnvRef,
+        argc: usize,
+    ) -> VResult<Value> {
         let mut env = start_env;
         let mut stack: Vec<Value> = Vec::new();
         let mut pc = 0usize;
@@ -251,9 +389,8 @@ impl Vm {
             match &instr.op {
                 Op::Lit(constant) => stack.push(const_to_value(constant)),
                 Op::Get(name) => {
-                    let value = vtry!(Env::get(&env, name).ok_or_else(|| {
-                        RuntimeError::new(format!("undefined name `{name}`"))
-                    }));
+                    let value = vtry!(Env::get(&env, name)
+                        .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
                     stack.push(value);
                 }
                 Op::Define(name) => {
@@ -295,14 +432,21 @@ impl Vm {
                     let (Some(start), Some(end)) = (start.as_int(), end.as_int()) else {
                         fail!("range bounds must be integers");
                     };
-                    let range = vtry!(RangeValue::new(start, end, *inclusive, 1)
-                        .map_err(RuntimeError::new));
+                    let range = vtry!(
+                        RangeValue::new(start, end, *inclusive, 1).map_err(RuntimeError::new)
+                    );
                     stack.push(Value::Range(range));
                 }
                 Op::Index => {
                     let index = pop!();
                     let object = pop!();
                     let value = vtry!(self.index_value(&object, &index));
+                    stack.push(value);
+                }
+                Op::IndexOpt => {
+                    let index = pop!();
+                    let object = pop!();
+                    let value = vtry!(self.optional_index_value(&object, &index));
                     stack.push(value);
                 }
                 Op::SetIndex => {
@@ -314,6 +458,11 @@ impl Vm {
                 Op::Field(name) => {
                     let object = pop!();
                     let value = vtry!(self.field_value(&object, name));
+                    stack.push(value);
+                }
+                Op::FieldOpt(name) => {
+                    let object = pop!();
+                    let value = vtry!(self.optional_field_value(&object, name));
                     stack.push(value);
                 }
                 Op::SetField(name) => {
@@ -362,6 +511,7 @@ impl Vm {
                     let Some(function) = self.current_protos.get(*index).cloned() else {
                         fail!("internal error: closure index out of range");
                     };
+                    env.borrow_mut().captured = true;
                     stack.push(Value::Closure(Rc::new(Closure {
                         proto: function,
                         env: env.clone(),
@@ -389,7 +539,10 @@ impl Vm {
                 Op::ExitScope => {
                     let parent = env.borrow().parent.clone();
                     match parent {
-                        Some(parent) => env = parent,
+                        Some(parent) => {
+                            self.release_scope(&env, None);
+                            env = parent;
+                        }
                         None => fail!("internal error: scope underflow"),
                     }
                 }
@@ -398,7 +551,9 @@ impl Vm {
                     let object = pop!();
                     let value = match &object {
                         Value::List(items) => items.borrow().get(*index).cloned(),
-                        Value::Text(text) => text.chars().nth(*index).map(|c| Value::text(c.to_string())),
+                        Value::Text(text) => {
+                            text.chars().nth(*index).map(|c| Value::text(c.to_string()))
+                        }
                         _ => None,
                     };
                     match value {
@@ -527,10 +682,7 @@ impl Vm {
             },
             Value::Map(map) => {
                 let key = index.as_text().ok_or_else(|| {
-                    RuntimeError::new(format!(
-                        "map keys must be text, not {}",
-                        index.type_name()
-                    ))
+                    RuntimeError::new(format!("map keys must be text, not {}", index.type_name()))
                 })?;
                 map.borrow()
                     .get(key)
@@ -560,9 +712,9 @@ impl Vm {
     fn set_index_value(&mut self, object: &Value, index: &Value, value: Value) -> VResult<()> {
         match object {
             Value::List(items) => {
-                let n = index.as_int().ok_or_else(|| {
-                    RuntimeError::new("list indexes must be integers")
-                })?;
+                let n = index
+                    .as_int()
+                    .ok_or_else(|| RuntimeError::new("list indexes must be integers"))?;
                 let mut items = items.borrow_mut();
                 let idx = resolve_index(n, items.len())?;
                 items[idx] = value;
@@ -594,6 +746,56 @@ impl Vm {
                 "cannot read field `{name}` from {}",
                 other.type_name()
             ))),
+        }
+    }
+
+    fn optional_field_value(&mut self, object: &Value, name: &str) -> VResult<Value> {
+        match object {
+            Value::Nil => Ok(Value::Nil),
+            Value::Map(map) => Ok(map.borrow().get(name).cloned().unwrap_or(Value::Nil)),
+            other => Err(RuntimeError::new(format!(
+                "cannot read field `{name}` from {}",
+                other.type_name()
+            ))),
+        }
+    }
+
+    fn optional_index_value(&mut self, object: &Value, index: &Value) -> VResult<Value> {
+        match object {
+            Value::Nil => Ok(Value::Nil),
+            Value::Map(map) => {
+                let key = index.as_text().ok_or_else(|| {
+                    RuntimeError::new(format!("map keys must be text, not {}", index.type_name()))
+                })?;
+                Ok(map.borrow().get(key).cloned().unwrap_or(Value::Nil))
+            }
+            Value::List(items) => match index {
+                Value::Int(n) => {
+                    let items = items.borrow();
+                    Ok(resolve_index(*n, items.len())
+                        .map(|idx| items[idx].clone())
+                        .unwrap_or(Value::Nil))
+                }
+                _ => self.index_value(object, index),
+            },
+            Value::Text(text) => match index {
+                Value::Int(n) => {
+                    let chars: Vec<char> = text.chars().collect();
+                    Ok(resolve_index(*n, chars.len())
+                        .map(|idx| Value::text(chars[idx].to_string()))
+                        .unwrap_or(Value::Nil))
+                }
+                _ => self.index_value(object, index),
+            },
+            Value::Range(range) => match index {
+                Value::Int(n) => Ok(resolve_index(*n, range.len())
+                    .ok()
+                    .and_then(|idx| range.at(idx))
+                    .map(Value::Int)
+                    .unwrap_or(Value::Nil)),
+                _ => self.index_value(object, index),
+            },
+            _ => self.index_value(object, index),
         }
     }
 
@@ -684,7 +886,13 @@ impl Vm {
     fn binary_value(&mut self, op: BinCode, left: Value, right: Value) -> VResult<Value> {
         match op {
             BinCode::Add => add_values(left, right),
-            BinCode::Sub => numeric_op(left, right, "subtraction", |a, b| a.checked_sub(b), |a, b| a - b),
+            BinCode::Sub => numeric_op(
+                left,
+                right,
+                "subtraction",
+                |a, b| a.checked_sub(b),
+                |a, b| a - b,
+            ),
             BinCode::Mul => multiply_values(left, right),
             BinCode::Div => {
                 let (a, b) = numeric_pair(left, right, "division")?;
@@ -742,7 +950,11 @@ fn pat_display(pattern: &Pat) -> String {
 }
 
 fn resolve_index(index: i64, len: usize) -> VResult<usize> {
-    let resolved = if index < 0 { len as i128 + index as i128 } else { index as i128 };
+    let resolved = if index < 0 {
+        len as i128 + index as i128
+    } else {
+        index as i128
+    };
     if resolved < 0 || resolved >= len as i128 {
         Err(RuntimeError::new(format!(
             "index {index} is out of range for length {len}"
@@ -945,8 +1157,8 @@ fn pow_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => {
             if b >= 0 {
-                let exp = u32::try_from(b)
-                    .map_err(|_| RuntimeError::new("exponent is too large"))?;
+                let exp =
+                    u32::try_from(b).map_err(|_| RuntimeError::new("exponent is too large"))?;
                 a.checked_pow(exp)
                     .map(Value::Int)
                     .ok_or_else(|| RuntimeError::new("integer overflow in exponentiation"))
@@ -966,11 +1178,7 @@ fn pow_values(left: Value, right: Value) -> VResult<Value> {
     }
 }
 
-fn compare_test(
-    left: Value,
-    right: Value,
-    test: impl FnOnce(Ordering) -> bool,
-) -> VResult<Value> {
+fn compare_test(left: Value, right: Value, test: impl FnOnce(Ordering) -> bool) -> VResult<Value> {
     match left.compare(&right) {
         Ok(ordering) => Ok(Value::Bool(test(ordering))),
         Err(message) => Err(RuntimeError::new(message)),
@@ -992,21 +1200,21 @@ fn contains_value(container: Value, needle: Value) -> VResult<Value> {
             items.borrow().iter().any(|item| item.equals(&needle)),
         )),
         Value::Map(map) => {
-            let key = needle.as_text().ok_or_else(|| {
-                RuntimeError::new("map membership tests need a text key")
-            })?;
+            let key = needle
+                .as_text()
+                .ok_or_else(|| RuntimeError::new("map membership tests need a text key"))?;
             Ok(Value::Bool(map.borrow().contains_key(key)))
         }
         Value::Text(text) => {
-            let needle = needle.as_text().ok_or_else(|| {
-                RuntimeError::new("text membership tests need text on the left")
-            })?;
+            let needle = needle
+                .as_text()
+                .ok_or_else(|| RuntimeError::new("text membership tests need text on the left"))?;
             Ok(Value::Bool(text.contains(needle)))
         }
         Value::Range(range) => {
-            let n = needle.as_int().ok_or_else(|| {
-                RuntimeError::new("range membership tests need an integer")
-            })?;
+            let n = needle
+                .as_int()
+                .ok_or_else(|| RuntimeError::new("range membership tests need an integer"))?;
             let n = n as i128;
             let start = range.start as i128;
             let end = range.end as i128;
@@ -1044,5 +1252,57 @@ fn unary_value(op: UnCode, value: Value) -> VResult<Value> {
             ))),
         },
         UnCode::Not => Ok(Value::Bool(!value.truthy())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bytecode::FunctionProto;
+    use crate::diag::Pos;
+
+    fn closure(name: &str, env: &EnvRef) -> Value {
+        let proto = Rc::new(FunctionProto {
+            name: name.to_string(),
+            params: Vec::new(),
+            required: 0,
+            variadic: false,
+            code: Vec::new(),
+            pos: Pos::new(0, 1),
+        });
+        Value::Closure(Rc::new(Closure {
+            proto,
+            env: env.clone(),
+            protos: Rc::new(Vec::new()),
+        }))
+    }
+
+    #[test]
+    fn releases_temporary_self_capturing_closures() {
+        let vm = Vm::new();
+        let env = Env::new(Some(vm.root.clone()));
+        env.borrow_mut().captured = true;
+        Env::define(&env, "f", closure("f", &env));
+        assert_eq!(Rc::strong_count(&env), 2);
+
+        vm.release_scope(&env, None);
+
+        assert_eq!(Rc::strong_count(&env), 1);
+        assert!(env.borrow().vars.is_empty());
+        assert!(env.borrow().parent.is_none());
+    }
+
+    #[test]
+    fn keeps_reachable_self_capturing_closures() {
+        let vm = Vm::new();
+        let env = Env::new(Some(vm.root.clone()));
+        env.borrow_mut().captured = true;
+        Env::define(&env, "f", closure("f", &env));
+        Env::define(&vm.root, "keep", Value::list(vec![closure("f", &env)]));
+
+        vm.release_scope(&env, None);
+
+        assert_eq!(env.borrow().vars.len(), 1);
+        assert!(env.borrow().parent.is_some());
     }
 }

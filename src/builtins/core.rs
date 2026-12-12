@@ -40,22 +40,14 @@ pub fn install(env: &mut Globals) {
 }
 
 fn b_echo(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    let text = args
-        .iter()
-        .map(Value::show)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = args.iter().map(Value::show).collect::<Vec<_>>().join(" ");
     let mut out = io::stdout().lock();
     let _ = writeln!(out, "{text}");
     Ok(Value::Nil)
 }
 
 fn b_print(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    let text = args
-        .iter()
-        .map(Value::show)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let text = args.iter().map(Value::show).collect::<Vec<_>>().join(" ");
     let mut out = io::stdout().lock();
     let _ = write!(out, "{text}");
     let _ = out.flush();
@@ -119,11 +111,9 @@ fn b_float(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         Value::Int(n) => *n as f64,
         Value::Float(f) => *f,
         Value::Bool(b) => *b as i64 as f64,
-        Value::Text(text) => text
-            .trim()
-            .replace('_', "")
-            .parse::<f64>()
-            .map_err(|_| RuntimeError::new(format!("float: cannot parse {:?} as a number", text)))?,
+        Value::Text(text) => text.trim().replace('_', "").parse::<f64>().map_err(|_| {
+            RuntimeError::new(format!("float: cannot parse {:?} as a number", text))
+        })?,
         other => {
             return Err(RuntimeError::new(format!(
                 "float: cannot convert {} to a number",
@@ -229,7 +219,9 @@ fn b_attempt(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let function = if matches!(args[0], Value::Closure(_) | Value::Native(_)) {
         args[0].clone()
     } else {
-        return Err(RuntimeError::new("attempt expects a zero-argument function"));
+        return Err(RuntimeError::new(
+            "attempt expects a zero-argument function",
+        ));
     };
     let mut map = BTreeMap::new();
     match vm.call_value(function, Vec::new()) {
@@ -284,7 +276,9 @@ fn b_test(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let function = if matches!(args[1], Value::Closure(_) | Value::Native(_)) {
         args[1].clone()
     } else {
-        return Err(RuntimeError::new("test expects a function as its second argument"));
+        return Err(RuntimeError::new(
+            "test expects a function as its second argument",
+        ));
     };
     let result = vm.call_value(function, Vec::new());
     if vm.test_mode {

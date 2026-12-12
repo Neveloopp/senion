@@ -30,6 +30,16 @@ jobs:
       - name: Unit tests
         run: cargo test
 
+      - name: Installer smoke test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP "sen-bin"
+          $env:SENION_BIN = (Resolve-Path "target/release/sen.exe").Path
+          $env:SENION_INSTALL_DIR = $dest
+          ./install.ps1
+          & "$dest/sen.exe" version
+
   language:
     name: Language suite
     runs-on: ubuntu-latest
@@ -52,15 +62,24 @@ jobs:
       - name: Check examples
         run: ./target/release/sen check examples
 
+      - name: Documentation blocks
+        run: python3 tools/check_docs.py . ./target/release/sen
+
       - name: Run examples
         run: |
           ./target/release/sen run examples/hello.sen
-          ./target/release/sen run examples/tour.sen
+          ./target/release/sen examples/tour.sen
           ./target/release/sen run examples/data.sen
           ./target/release/sen run examples/imports/main.sen
+          ./target/release/sen -e 'echo("inline")'
+          echo 'echo("stdin")' | ./target/release/sen -
 
       - name: Installer smoke test
         run: |
-          SENION_BIN=./target/release/sen SENION_INSTALL="$RUNNER_TEMP/sen-bin" ./install.sh
+          mkdir -p "$RUNNER_TEMP/sen-bin"
+          PATH="$RUNNER_TEMP/sen-bin:$PATH" \
+            SENION_BIN=./target/release/sen \
+            SENION_INSTALL_DIR="$RUNNER_TEMP/sen-bin" \
+            sh ./install.sh
           "$RUNNER_TEMP/sen-bin/sen" version
           "$RUNNER_TEMP/sen-bin/sen" doctor

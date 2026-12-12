@@ -6,7 +6,7 @@ use crate::diag::{RuntimeError, VResult};
 use crate::value::{IterState, Value};
 use crate::vm::Vm;
 
-use super::helpers::{arity, native, namespace, optional_text, text_arg};
+use super::helpers::{arity, namespace, native, optional_text, text_arg};
 use super::Globals;
 
 pub fn install(env: &mut Globals) {
@@ -56,8 +56,7 @@ pub fn install(env: &mut Globals) {
 fn b_json_parse(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "json.parse")?;
     let text = text_arg(args, 0, "json.parse")?;
-    crate::json::decode(&text)
-        .map_err(|error| RuntimeError::new(format!("json.parse: {error}")))
+    crate::json::decode(&text).map_err(|error| RuntimeError::new(format!("json.parse: {error}")))
 }
 
 fn b_json_encode(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -99,8 +98,9 @@ fn b_json_write(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         args[1].to_json()
     }
     .map_err(|error| RuntimeError::new(format!("json.write: {error}")))?;
-    std::fs::write(&path, format!("{encoded}\n"))
-        .map_err(|error| RuntimeError::new(format!("json.write: could not write {path}: {error}")))?;
+    std::fs::write(&path, format!("{encoded}\n")).map_err(|error| {
+        RuntimeError::new(format!("json.write: could not write {path}: {error}"))
+    })?;
     Ok(Value::text(path))
 }
 
@@ -114,7 +114,9 @@ fn delimiter(args: &[Value], index: usize, name: &str) -> VResult<char> {
         Some(text) => {
             let mut chars = text.chars();
             let Some(c) = chars.next() else {
-                return Err(RuntimeError::new(format!("{name}: delimiter cannot be empty")));
+                return Err(RuntimeError::new(format!(
+                    "{name}: delimiter cannot be empty"
+                )));
             };
             if chars.next().is_some() {
                 return Err(RuntimeError::new(format!(
@@ -178,14 +180,14 @@ fn parse_csv(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, String> {
 }
 
 fn csv_rows(value: &Value, name: &str) -> VResult<Vec<Vec<Value>>> {
-    let mut records = IterState::new(value)
-        .map_err(|error| RuntimeError::new(format!("{name}: {error}")))?;
+    let records =
+        IterState::new(value).map_err(|error| RuntimeError::new(format!("{name}: {error}")))?;
     let mut rows = Vec::new();
-    while let Some(record) = records.next() {
-        let mut fields = IterState::new(&record)
+    for record in records {
+        let fields = IterState::new(&record)
             .map_err(|error| RuntimeError::new(format!("{name}: row is not iterable: {error}")))?;
         let mut row = Vec::new();
-        while let Some(field) = fields.next() {
+        for field in fields {
             row.push(field);
         }
         rows.push(row);
@@ -235,13 +237,7 @@ fn b_csv_parse(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         .map_err(|error| RuntimeError::new(format!("csv.parse: {error}")))?;
     Ok(Value::list(
         rows.into_iter()
-            .map(|row| {
-                Value::list(
-                    row.into_iter()
-                        .map(Value::text)
-                        .collect::<Vec<Value>>(),
-                )
-            })
+            .map(|row| Value::list(row.into_iter().map(Value::text).collect::<Vec<Value>>()))
             .collect(),
     ))
 }
@@ -282,11 +278,11 @@ fn b_csv_records(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_csv_encode_records(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 2, "csv.encode_records")?;
     let delimiter = delimiter(args, 1, "csv.encode_records")?;
-    let mut records = IterState::new(&args[0])
+    let records = IterState::new(&args[0])
         .map_err(|error| RuntimeError::new(format!("csv.encode_records: {error}")))?;
     let mut rows: Vec<BTreeMap<String, Value>> = Vec::new();
     let mut headers: BTreeSet<String> = BTreeSet::new();
-    while let Some(record) = records.next() {
+    for record in records {
         let Value::Map(map) = record else {
             return Err(RuntimeError::new(
                 "csv.encode_records: every record must be a map",
@@ -320,13 +316,7 @@ fn b_csv_read(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         .map_err(|error| RuntimeError::new(format!("csv.read: {error}")))?;
     Ok(Value::list(
         rows.into_iter()
-            .map(|row| {
-                Value::list(
-                    row.into_iter()
-                        .map(Value::text)
-                        .collect::<Vec<Value>>(),
-                )
-            })
+            .map(|row| Value::list(row.into_iter().map(Value::text).collect::<Vec<Value>>()))
             .collect(),
     ))
 }
@@ -337,8 +327,9 @@ fn b_csv_write(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let delimiter = delimiter(args, 2, "csv.write")?;
     let rows = csv_rows(&args[1], "csv.write")?;
     let encoded = encode_csv(&rows, delimiter);
-    std::fs::write(&path, encoded)
-        .map_err(|error| RuntimeError::new(format!("csv.write: could not write {path}: {error}")))?;
+    std::fs::write(&path, encoded).map_err(|error| {
+        RuntimeError::new(format!("csv.write: could not write {path}: {error}"))
+    })?;
     Ok(Value::text(path))
 }
 
@@ -351,16 +342,20 @@ fn b_map_new(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let Some(pairs) = args.first() else {
         return Ok(Value::map(BTreeMap::new()));
     };
-    let mut iterator = IterState::new(pairs)
-        .map_err(|error| RuntimeError::new(format!("maps.new: {error}")))?;
+    let iterator =
+        IterState::new(pairs).map_err(|error| RuntimeError::new(format!("maps.new: {error}")))?;
     let mut map = BTreeMap::new();
-    while let Some(pair) = iterator.next() {
+    for pair in iterator {
         let Value::List(pair) = pair else {
-            return Err(RuntimeError::new("maps.new: every item must be a [key, value] pair"));
+            return Err(RuntimeError::new(
+                "maps.new: every item must be a [key, value] pair",
+            ));
         };
         let pair = pair.borrow();
         if pair.len() != 2 {
-            return Err(RuntimeError::new("maps.new: every pair must have two items"));
+            return Err(RuntimeError::new(
+                "maps.new: every pair must have two items",
+            ));
         }
         map.insert(pair[0].to_text(), pair[1].clone());
     }

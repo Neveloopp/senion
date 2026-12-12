@@ -6,10 +6,13 @@ use std::collections::BTreeMap;
 
 use crate::value::Value;
 
+const MAX_DEPTH: usize = 256;
+
 pub fn decode(text: &str) -> Result<Value, String> {
     let mut parser = Parser {
         chars: text.chars().collect(),
         i: 0,
+        depth: 0,
     };
     parser.ws();
     let value = parser.value()?;
@@ -26,6 +29,7 @@ pub fn decode(text: &str) -> Result<Value, String> {
 struct Parser {
     chars: Vec<char>,
     i: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -46,6 +50,16 @@ impl Parser {
     }
 
     fn value(&mut self) -> Result<Value, String> {
+        if self.depth >= MAX_DEPTH {
+            return Err(format!("JSON is nested too deeply (limit {MAX_DEPTH})"));
+        }
+        self.depth += 1;
+        let result = self.value_inner();
+        self.depth -= 1;
+        result
+    }
+
+    fn value_inner(&mut self) -> Result<Value, String> {
         self.ws();
         match self.peek() {
             Some('n') => {
@@ -64,7 +78,10 @@ impl Parser {
             Some('[') => self.array(),
             Some('{') => self.object(),
             Some('-') | Some('0'..='9') => self.number(),
-            Some(other) => Err(format!("unexpected `{other}` in JSON at character {}", self.i + 1)),
+            Some(other) => Err(format!(
+                "unexpected `{other}` in JSON at character {}",
+                self.i + 1
+            )),
             None => Err("unexpected end of JSON input".into()),
         }
     }
@@ -99,7 +116,9 @@ impl Parser {
                         let mut code = self.hex4()? as u32;
                         if (0xD800..=0xDBFF).contains(&code) {
                             if self.bump() != Some('\\') || self.bump() != Some('u') {
-                                return Err("high surrogate without a matching low surrogate".into());
+                                return Err(
+                                    "high surrogate without a matching low surrogate".into()
+                                );
                             }
                             let low = self.hex4()? as u32;
                             if !(0xDC00..=0xDFFF).contains(&low) {
@@ -197,7 +216,9 @@ impl Parser {
                 Some(',') => continue,
                 Some(']') => break,
                 Some(other) => {
-                    return Err(format!("expected `,` or `]` in JSON array, found `{other}`"))
+                    return Err(format!(
+                        "expected `,` or `]` in JSON array, found `{other}`"
+                    ))
                 }
                 None => return Err("unterminated JSON array".into()),
             }
@@ -227,7 +248,9 @@ impl Parser {
                 Some(',') => continue,
                 Some('}') => break,
                 Some(other) => {
-                    return Err(format!("expected `,` or `}}` in JSON object, found `{other}`"))
+                    return Err(format!(
+                        "expected `,` or `}}` in JSON object, found `{other}`"
+                    ))
                 }
                 None => return Err("unterminated JSON object".into()),
             }
@@ -249,5 +272,17 @@ mod tests {
         assert_eq!(map.borrow().len(), 2);
         let text = map.borrow().get("b").unwrap().to_text();
         assert_eq!(text, "x\n☃");
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_deeply_nested_json_instead_of_crashing() {
+        let text = format!("{}0{}", "[".repeat(300), "]".repeat(300));
+        let error = decode(&text).unwrap_err();
+        assert!(error.contains("nested too deeply"), "{error}");
     }
 }

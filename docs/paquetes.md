@@ -101,7 +101,7 @@ Added saludos (acme/saludos@v1.0.0). Use: use "saludos"
 
 Después, en el código:
 
-```senion
+```senion no-check
 use "saludos"
 
 echo(saludar("Ana"))
@@ -186,7 +186,7 @@ Muestra hasta diez resultados con nombre, estrellas, descripción y la orden `se
 - `name`: nombre del proyecto o paquete.
 - `version`: versión propia; no se usa para resolver dependencias.
 - `description`: texto libre.
-- `entry`: archivo que ejecutan `sen run`, `sen build` y `sen check` cuando no se pasa uno.
+- `entry`: archivo que ejecutan `sen run` y `sen check` cuando no se pasa uno.
 - `dependencies`: mapa `nombre → owner/repo[@ref]`. También acepta objetos con `repo`/`git` y `ref`/`tag`/`branch`, que se normalizan al formato de texto.
 
 `sen add`, `sen remove` e `sen init` reescriben el archivo con formato JSON indentado y claves ordenadas. Puedes editarlo a mano; después ejecuta `sen install`.

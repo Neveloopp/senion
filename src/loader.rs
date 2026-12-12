@@ -64,11 +64,7 @@ pub fn load_program(entry: &Path) -> Result<Loaded, LoadFailure> {
 }
 
 /// Load source provided directly (used by the REPL and `sen check -`).
-pub fn load_source(
-    name: &str,
-    text: &str,
-    base_dir: &Path,
-) -> Result<Loaded, LoadFailure> {
+pub fn load_source(name: &str, text: &str, base_dir: &Path) -> Result<Loaded, LoadFailure> {
     let mut context = Context {
         sources: SourceMap::default(),
         loaded: BTreeSet::new(),
@@ -190,9 +186,8 @@ fn expand_stmt(
             let target = resolve_module(&path, base_dir).ok_or_else(|| {
                 let mut message = format!("module `{path}` was not found");
                 if !path.starts_with('.') && !path.starts_with('/') {
-                    message.push_str(
-                        "; install it with `sen add owner/repo` or use a relative path",
-                    );
+                    message
+                        .push_str("; install it with `sen add owner/repo` or use a relative path");
                 }
                 Diagnostic::error(message, pos).with_hint(format!(
                     "searched relative to {} and in sen_modules/ directories",
@@ -253,9 +248,7 @@ fn expand_stmt(
             pos,
         }]),
         StmtKind::Return(Some(expr)) => Ok(vec![Stmt {
-            kind: StmtKind::Return(Some(expand_expr(
-                expr, base_dir, context, stack,
-            )?)),
+            kind: StmtKind::Return(Some(expand_expr(expr, base_dir, context, stack)?)),
             pos,
         }]),
         other => Ok(vec![Stmt { kind: other, pos }]),
@@ -275,9 +268,9 @@ fn expand_expr(
                 .into_iter()
                 .map(|part| match part {
                     InterpPart::Text(text) => Ok(InterpPart::Text(text)),
-                    InterpPart::Expr(expr) => {
-                        Ok(InterpPart::Expr(expand_expr(expr, base_dir, context, stack)?))
-                    }
+                    InterpPart::Expr(expr) => Ok(InterpPart::Expr(expand_expr(
+                        expr, base_dir, context, stack,
+                    )?)),
                 })
                 .collect::<Result<Vec<_>, Diagnostic>>()?,
         ),
@@ -290,9 +283,7 @@ fn expand_expr(
         ExprKind::Map(entries) => ExprKind::Map(
             entries
                 .into_iter()
-                .map(|(key, value)| {
-                    Ok((key, expand_expr(value, base_dir, context, stack)?))
-                })
+                .map(|(key, value)| Ok((key, expand_expr(value, base_dir, context, stack)?)))
                 .collect::<Result<Vec<_>, Diagnostic>>()?,
         ),
         ExprKind::Lambda { params, body } => ExprKind::Lambda {
@@ -310,7 +301,15 @@ fn expand_expr(
             obj: Box::new(expand_expr(*obj, base_dir, context, stack)?),
             index: Box::new(expand_expr(*index, base_dir, context, stack)?),
         },
+        ExprKind::OptionalIndex { obj, index } => ExprKind::OptionalIndex {
+            obj: Box::new(expand_expr(*obj, base_dir, context, stack)?),
+            index: Box::new(expand_expr(*index, base_dir, context, stack)?),
+        },
         ExprKind::Field { obj, name } => ExprKind::Field {
+            obj: Box::new(expand_expr(*obj, base_dir, context, stack)?),
+            name,
+        },
+        ExprKind::OptionalField { obj, name } => ExprKind::OptionalField {
             obj: Box::new(expand_expr(*obj, base_dir, context, stack)?),
             name,
         },
@@ -353,9 +352,7 @@ fn expand_expr(
                     Ok(MatchCase {
                         pattern: case.pattern,
                         guard: match case.guard {
-                            Some(guard) => {
-                                Some(expand_expr(guard, base_dir, context, stack)?)
-                            }
+                            Some(guard) => Some(expand_expr(guard, base_dir, context, stack)?),
                             None => None,
                         },
                         body: expand_stmts(case.body, base_dir, context, stack)?,

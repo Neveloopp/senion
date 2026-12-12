@@ -11,10 +11,13 @@ pub fn parse_expression_source(src: &str, file: u16, line: u32) -> PResult<Expr>
     Parser::new(tokens, file).single_expression()
 }
 
+const MAX_EXPR_DEPTH: usize = 64;
+
 struct Parser {
     tokens: Vec<Token>,
     i: usize,
     file: u16,
+    depth: usize,
 }
 
 impl Parser {
@@ -23,6 +26,7 @@ impl Parser {
             tokens,
             i: 0,
             file,
+            depth: 0,
         }
     }
 
@@ -78,18 +82,11 @@ impl Parser {
         }
     }
 
-    fn expect_kind(
-        &mut self,
-        pred: impl FnOnce(&TokenKind) -> bool,
-        what: &str,
-    ) -> PResult<Token> {
+    fn expect_kind(&mut self, pred: impl FnOnce(&TokenKind) -> bool, what: &str) -> PResult<Token> {
         if pred(self.kind()) {
             Ok(self.bump())
         } else {
-            Err(self.error(format!(
-                "expected {what}, found {}",
-                self.kind().describe()
-            )))
+            Err(self.error(format!("expected {what}, found {}", self.kind().describe())))
         }
     }
 
@@ -100,10 +97,7 @@ impl Parser {
             self.bump();
             Ok((name, pos))
         } else {
-            Err(self.error(format!(
-                "expected {what}, found {}",
-                self.kind().describe()
-            )))
+            Err(self.error(format!("expected {what}, found {}", self.kind().describe())))
         }
     }
 
@@ -136,12 +130,7 @@ impl Parser {
             TokenKind::And => "and".into(),
             TokenKind::Or => "or".into(),
             TokenKind::Not => "not".into(),
-            other => {
-                return Err(self.error(format!(
-                    "expected {what}, found {}",
-                    other.describe()
-                )))
-            }
+            other => return Err(self.error(format!("expected {what}, found {}", other.describe()))),
         };
         self.bump();
         Ok((name, pos))
@@ -149,7 +138,10 @@ impl Parser {
 
     fn expect_end(&mut self, opener: &str) -> PResult<()> {
         self.skip_newlines();
-        self.expect_kind(|k| matches!(k, TokenKind::End), &format!("`end` to close {opener}"))?;
+        self.expect_kind(
+            |k| matches!(k, TokenKind::End),
+            &format!("`end` to close {opener}"),
+        )?;
         Ok(())
     }
 
@@ -281,7 +273,10 @@ impl Parser {
                 TokenKind::Define => {
                     let pattern = expr_to_pattern(target)?;
                     Ok(Stmt {
-                        kind: StmtKind::Define { target: pattern, value },
+                        kind: StmtKind::Define {
+                            target: pattern,
+                            value,
+                        },
                         pos,
                     })
                 }
@@ -380,12 +375,7 @@ impl Parser {
         }
         let map_entries = fields
             .iter()
-            .map(|f| {
-                (
-                    f.clone(),
-                    Expr::new(ExprKind::Ident(f.clone()), pos),
-                )
-            })
+            .map(|f| (f.clone(), Expr::new(ExprKind::Ident(f.clone()), pos)))
             .collect();
         let body_expr = Expr::new(ExprKind::Map(map_entries), pos);
         let params = fields
@@ -415,7 +405,10 @@ impl Parser {
         self.skip_newlines();
         let cond = self.expr()?;
         self.skip_newlines();
-        self.expect_kind(|k| matches!(k, TokenKind::Do), "`do` after the while condition")?;
+        self.expect_kind(
+            |k| matches!(k, TokenKind::Do),
+            "`do` after the while condition",
+        )?;
         self.skip_newlines();
         let body = self.block(false, false)?;
         self.expect_end("while")?;
@@ -430,11 +423,17 @@ impl Parser {
         self.bump(); // for
         let pattern = self.pattern()?;
         self.skip_newlines();
-        self.expect_kind(|k| matches!(k, TokenKind::In), "`in` after the loop pattern")?;
+        self.expect_kind(
+            |k| matches!(k, TokenKind::In),
+            "`in` after the loop pattern",
+        )?;
         self.skip_newlines();
         let iter = self.expr()?;
         self.skip_newlines();
-        self.expect_kind(|k| matches!(k, TokenKind::Do), "`do` after the for iterable")?;
+        self.expect_kind(
+            |k| matches!(k, TokenKind::Do),
+            "`do` after the for iterable",
+        )?;
         self.skip_newlines();
         let body = self.block(false, false)?;
         self.expect_end("for")?;
@@ -519,17 +518,10 @@ impl Parser {
             if matches!(self.kind(), TokenKind::End) {
                 break;
             }
-            if stop_when
-                && matches!(
-                    self.kind(),
-                    TokenKind::Elsewhen | TokenKind::Otherwise
-                )
-            {
+            if stop_when && matches!(self.kind(), TokenKind::Elsewhen | TokenKind::Otherwise) {
                 break;
             }
-            if stop_case
-                && matches!(self.kind(), TokenKind::Case | TokenKind::Otherwise)
-            {
+            if stop_case && matches!(self.kind(), TokenKind::Case | TokenKind::Otherwise) {
                 break;
             }
             stmts.push(self.stmt()?);
@@ -539,7 +531,10 @@ impl Parser {
     }
 
     fn params(&mut self) -> PResult<Vec<Param>> {
-        self.expect_kind(|k| matches!(k, TokenKind::LParen), "`(` to start parameters")?;
+        self.expect_kind(
+            |k| matches!(k, TokenKind::LParen),
+            "`(` to start parameters",
+        )?;
         let mut params: Vec<Param> = Vec::new();
         let mut seen_optional = false;
         let mut seen_variadic = false;
@@ -593,6 +588,19 @@ impl Parser {
     // ------------------------------------------------------------------
 
     fn expr(&mut self) -> PResult<Expr> {
+        if self.depth >= MAX_EXPR_DEPTH {
+            return Err(Diagnostic::error(
+                format!("expression nesting is too deep (limit {MAX_EXPR_DEPTH})"),
+                self.pos(),
+            ));
+        }
+        self.depth += 1;
+        let result = self.expr_inner();
+        self.depth -= 1;
+        result
+    }
+
+    fn expr_inner(&mut self) -> PResult<Expr> {
         if let Some(lam) = self.try_lambda()? {
             return Ok(lam);
         }
@@ -630,7 +638,10 @@ impl Parser {
         }
         if matches!(self.kind(), TokenKind::LParen) && self.paren_then_arrow() {
             let params = self.params()?;
-            self.expect_kind(|k| matches!(k, TokenKind::Arrow), "`->` after lambda parameters")?;
+            self.expect_kind(
+                |k| matches!(k, TokenKind::Arrow),
+                "`->` after lambda parameters",
+            )?;
             self.skip_newlines();
             let body_expr = self.expr()?;
             return Ok(Some(Expr::new(
@@ -967,6 +978,31 @@ impl Parser {
                         pos,
                     );
                 }
+                TokenKind::QuestionDot => {
+                    self.bump();
+                    if self.eat(|k| matches!(k, TokenKind::LBracket)) {
+                        let index = self.expr()?;
+                        self.expect_kind(|k| matches!(k, TokenKind::RBracket), "`]` after index")?;
+                        let pos = expr.pos;
+                        expr = Expr::new(
+                            ExprKind::OptionalIndex {
+                                obj: Box::new(expr),
+                                index: Box::new(index),
+                            },
+                            pos,
+                        );
+                    } else {
+                        let (name, _) = self.expect_field_name("a field name after `?.`")?;
+                        let pos = expr.pos;
+                        expr = Expr::new(
+                            ExprKind::OptionalField {
+                                obj: Box::new(expr),
+                                name,
+                            },
+                            pos,
+                        );
+                    }
+                }
                 _ => break,
             }
         }
@@ -1112,10 +1148,7 @@ impl Parser {
                         match p {
                             RawPart::Text(t) => s.push_str(&t),
                             RawPart::Expr { .. } => {
-                                return Err(Diagnostic::error(
-                                    "map keys must be static text",
-                                    pos,
-                                ))
+                                return Err(Diagnostic::error("map keys must be static text", pos))
                             }
                         }
                     }
@@ -1173,7 +1206,10 @@ impl Parser {
             }
             let cond = self.expr()?;
             self.skip_newlines();
-            self.expect_kind(|k| matches!(k, TokenKind::Then), "`then` after the condition")?;
+            self.expect_kind(
+                |k| matches!(k, TokenKind::Then),
+                "`then` after the condition",
+            )?;
             self.skip_newlines();
             let body = self.block(true, false)?;
             branches.push(WhenBranch { cond, body });
@@ -1215,7 +1251,10 @@ impl Parser {
                 None
             };
             self.skip_newlines();
-            self.expect_kind(|k| matches!(k, TokenKind::Then), "`then` after a match pattern")?;
+            self.expect_kind(
+                |k| matches!(k, TokenKind::Then),
+                "`then` after a match pattern",
+            )?;
             self.skip_newlines();
             let body = self.block(false, true)?;
             cases.push(MatchCase {
@@ -1232,10 +1271,7 @@ impl Parser {
             None
         };
         if cases.is_empty() {
-            return Err(Diagnostic::error(
-                "`match` needs at least one `case`",
-                pos,
-            ));
+            return Err(Diagnostic::error("`match` needs at least one `case`", pos));
         }
         self.expect_end("match")?;
         Ok(Expr::new(
@@ -1351,7 +1387,10 @@ impl Parser {
                             rest = Some(Box::new(Pattern::new(PatternKind::Wildcard, pos)));
                         }
                         self.skip_newlines();
-                        self.expect_kind(|k| matches!(k, TokenKind::RBracket), "`]` after rest pattern")?;
+                        self.expect_kind(
+                            |k| matches!(k, TokenKind::RBracket),
+                            "`]` after rest pattern",
+                        )?;
                         break;
                     }
                     items.push(self.pattern()?);
@@ -1359,7 +1398,10 @@ impl Parser {
                     if self.eat(|k| matches!(k, TokenKind::Comma)) {
                         continue;
                     }
-                    self.expect_kind(|k| matches!(k, TokenKind::RBracket), "`]` after list pattern")?;
+                    self.expect_kind(
+                        |k| matches!(k, TokenKind::RBracket),
+                        "`]` after list pattern",
+                    )?;
                     break;
                 }
                 Ok(Pattern::new(PatternKind::List { items, rest }, pos))
@@ -1482,5 +1524,22 @@ fn expr_to_pattern(expr: Expr) -> PResult<Pattern> {
                 _ => "not a binding pattern",
             }
         ))),
+    }
+}
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_deeply_nested_expressions_instead_of_crashing() {
+        let source = format!("x := {}1{}", "(".repeat(300), ")".repeat(300));
+        let tokens = Lexer::new(&source, 0, 1).tokenize().unwrap();
+        let error = parse(tokens, 0).unwrap_err();
+        assert!(
+            error.message.contains("nesting is too deep"),
+            "{}",
+            error.message
+        );
     }
 }

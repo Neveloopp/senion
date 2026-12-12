@@ -16,6 +16,10 @@ pub type EnvRef = Rc<RefCell<Env>>;
 pub struct Env {
     pub vars: BTreeMap<String, Value>,
     pub parent: Option<EnvRef>,
+    /// Set when a closure captures this environment. Frames without captured
+    /// closures can be dropped normally; captured frames need a cycle check
+    /// before being released.
+    pub captured: bool,
 }
 
 impl Env {
@@ -23,6 +27,7 @@ impl Env {
         Rc::new(RefCell::new(Env {
             vars: BTreeMap::new(),
             parent,
+            captured: false,
         }))
     }
 
@@ -98,6 +103,11 @@ impl RangeValue {
             inclusive,
             step,
         })
+    }
+
+    /// Whether the range contains no values.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Number of values in the range, computed without overflowing.
@@ -193,8 +203,12 @@ impl IterState {
             other => Err(format!("{} is not iterable", other.type_name())),
         }
     }
+}
 
-    pub fn next(&mut self) -> Option<Value> {
+impl Iterator for IterState {
+    type Item = Value;
+
+    fn next(&mut self) -> Option<Value> {
         match self {
             IterState::List { data, index } => {
                 let v = data.get(*index)?.clone();
@@ -396,7 +410,10 @@ impl Value {
                     })
             }
             (Value::Range(a), Value::Range(b)) => {
-                a.start == b.start && a.end == b.end && a.inclusive == b.inclusive && a.step == b.step
+                a.start == b.start
+                    && a.end == b.end
+                    && a.inclusive == b.inclusive
+                    && a.step == b.step
             }
             (Value::Closure(a), Value::Closure(b)) => Rc::ptr_eq(a, b),
             (Value::Native(a), Value::Native(b)) => a.name == b.name,
@@ -543,10 +560,7 @@ impl Value {
                 out.push('}');
                 Ok(out)
             }
-            other => Err(format!(
-                "cannot encode {} as JSON",
-                other.type_name()
-            )),
+            other => Err(format!("cannot encode {} as JSON", other.type_name())),
         }
     }
 }

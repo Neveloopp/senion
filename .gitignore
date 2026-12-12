@@ -1,6 +1,5 @@
 /target
 /dist
-*.senc
 sen_modules/
 .env
 .DS_Store

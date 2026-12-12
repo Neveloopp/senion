@@ -88,7 +88,7 @@ proyecto/
 
 Un archivo de prueba puede importar el código que prueba:
 
-```senion
+```senion no-check
 use "../src/logica.sen"
 
 test("normaliza nombres", fn()
@@ -118,7 +118,7 @@ También puedes usar `match` para comprobar la forma de un resultado:
 
 ```senion
 test("parseo de respuestas", fn()
-    respuesta := {status: 200, body: "{\"ok\": true}"}
+    respuesta := {status: 200, body: '{"ok": true}'}
     match respuesta
     case {status: 200, body: cuerpo} then
         assert(json.parse(cuerpo).ok == true)
@@ -159,7 +159,7 @@ test("GitHub responde", fn()
 end)
 ```
 
-Para probar un servidor web, lanza `web.serve` en un proceso aparte y consulta con `curl` o `http.get`. El servidor es bloqueante, así que no puede convivir con el cliente en el mismo hilo.
+Para probar un servidor web, lanza `web.serve` en un proceso aparte y consulta con `curl` o `http.get`. El servidor acepta y lee conexiones en hilos de trabajo, pero el handler se ejecuta en el hilo de la VM, así que el cliente debe ir en otro proceso.
 
 ## Pruebas del compilador y la VM
 

@@ -3,22 +3,26 @@
 </p>
 
 <p align="center">
-  <strong>Pequeño lenguaje. Gran alcance.</strong><br>
-  Scripting de alto nivel con compilador y VM en Rust, cero dependencias externas.
+  <strong>Pequeño lenguaje. Gran alcance.</strong> Scripting de alto nivel con compilador y VM en Rust, sin dependencias en tiempo de ejecución.
 </p>
 
+```bash
+curl -fsSL https://github.com/Neveloopp/senion/releases/latest/download/install.sh | sh   # Linux, macOS y Termux
+irm https://github.com/Neveloopp/senion/releases/latest/download/install.ps1 | iex        # Windows (PowerShell)
+```
+
 <p align="center">
-  <img alt="versión" src="https://img.shields.io/badge/senion-1.0.0-22D3EE">
+  <img alt="versión" src="https://img.shields.io/badge/senion-1.0.0--beta.1-22D3EE">
   <img alt="licencia" src="https://img.shields.io/badge/licencia-MIT-A3E635">
-  <img alt="dependencias" src="https://img.shields.io/badge/dependencias-0-0B1220">
-  <img alt="bytecode" src="https://img.shields.io/badge/bytecode-SENION01-22D3EE">
+  <img alt="runtime" src="https://img.shields.io/badge/runtime-sin%20dependencias-0B1220">
+  <img alt="artefactos" src="https://img.shields.io/badge/artefactos-sin%20cach%C3%A9-22D3EE">
 </p>
 
 ---
 
 **Senion** es un lenguaje de scripting pensado para bots de Telegram, Discord y WhatsApp, APIs web y automatización. Tiene una sintaxis pequeña y legible, un compilador y una máquina virtual escritos en Rust, y una biblioteca estándar que ya incluye HTTP, JSON, CSV, archivos, rutas, fechas, aleatoriedad y servidor web.
 
-No necesita runtime externo, gestor de paquetes del sistema ni dependencias de Rust. El binario `sen` compila, ejecuta y administra proyectos; GitHub actúa como registro de paquetes.
+No necesita runtime externo ni gestor de paquetes del sistema. El binario `sen` compila en memoria, ejecuta y administra proyectos; GitHub actúa como registro de paquetes.
 
 > Documentación primero en español. Hay una sección en inglés al final y guías completas en [`docs/`](docs/).
 
@@ -36,9 +40,9 @@ La atribución debe aparecer en las copias y redistribuciones, incluida la docum
 
 ## ¿Por qué Senion?
 
-- **Un solo binario.** `sen` incluye lexer, parser, compilador, bytecode, VM y biblioteca estándar. Sin `node_modules`, sin entorno virtual, sin demonios.
+- **Un solo binario.** `sen` incluye lexer, parser, compilador, VM y biblioteca estándar. Sin `node_modules`, sin entorno virtual, sin demonios.
 - **Pipeline-first.** `datos |> filter(...) |> map(...) |> reduce(...)` expresa transformaciones de izquierda a derecha, sin anidar llamadas.
-- **Bytecode portátil.** `sen build app.sen` produce `app.senc`; `sen exec app.senc` lo ejecuta sin el código fuente.
+- **Ejecución directa.** `sen app.sen` o `sen run app.sen` ejecutan el código sin generar `.senc`, cachés ni ningún otro artefacto. Lo único que existe es el texto `.sen`.
 - **Biblioteca integrada.** Texto, listas, mapas, JSON, CSV, matemáticas, sistema de archivos, fechas, aleatoriedad, procesos, HTTP cliente, servidor HTTP y URLs.
 - **Bots y APIs sin frameworks.** `web.serve(...)` y `http.*` permiten escribir un webhook o una API completa en un archivo.
 - **Paquetes en GitHub.** `sen add owner/repo@tag` clona el paquete en `sen_modules/` y lo deja disponible con `use "repo"`.
@@ -56,18 +60,18 @@ cd senion
 sen doctor
 ```
 
-El instalador usa el binario incluido en `bin/sen` si la plataforma coincide, descarga una versión publicada desde GitHub si existe, o compila desde el código fuente con Cargo. Por defecto instala en `~/.local/bin`; puedes cambiarlo con `SENION_INSTALL=/ruta ./install.sh`.
+El instalador descarga el binario de la release que corresponde a tu plataforma y verifica su SHA-256. Si no existe un binario publicado, compila desde el código fuente con Cargo. Por defecto instala en una carpeta que ya esté en el `PATH`; puedes cambiarlo con `SENION_INSTALL_DIR=/ruta ./install.sh`.
 
 ### Desde el zip de distribución
 
 ```bash
-unzip senion-1.0.0.zip
+unzip senion-1.0.0-beta.1.zip
 cd senion
 ./install.sh
 sen doctor
 ```
 
-El zip contiene una carpeta `senion/`. Al descomprimirlo, las rutas de la documentación (`docs/...`, `examples/...`, `src/...`) son las de esa carpeta del repositorio, no rutas internas de un archivo comprimido. El binario Linux x86_64 ya está en `bin/sen`; en otras plataformas, `install.sh` descarga el artefacto de la release o compila con Cargo.
+El zip contiene una carpeta `senion/`. Al descomprimirlo, las rutas de la documentación (`docs/...`, `examples/...`, `src/...`) son las de esa carpeta del repositorio, no rutas internas de un archivo comprimido. El instalador descarga el binario de la release para tu plataforma o compila con Cargo.
 
 Las URLs de esta documentación usan `Neveloopp/senion` como repositorio canónico. Si publicas una copia en otro repositorio, actualiza las URLs o define `SENION_REPO=tu-usuario/tu-repo` al instalar.
 
@@ -78,7 +82,7 @@ cargo build --release
 ./target/release/sen doctor
 ```
 
-Requisitos para compilar: Rust estable y un enlazador del sistema. No hay dependencias de crates. Para un binario Linux estático:
+Requisitos para compilar: Rust estable y un enlazador del sistema. Las dependencias de Rust quedan encapsuladas en el binario. Para un binario Linux estático:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
@@ -151,9 +155,10 @@ Más ejemplos listos para ejecutar en [`examples/`](examples/):
 
 | Comando | Para qué sirve |
 | --- | --- |
+| `sen archivo.sen [args...]` | Atajo de `sen run`. |
 | `sen run [archivo.sen] [args...]` | Ejecuta un archivo, un directorio de proyecto o el proyecto actual. |
-| `sen build [archivo.sen] [-o salida.senc]` | Compila a bytecode. |
-| `sen exec archivo.senc [args...]` | Ejecuta bytecode compilado. |
+| `sen -e '<código>'` | Ejecuta código escrito en la línea de comandos. |
+| `sen -` | Ejecuta código leído de la entrada estándar. |
 | `sen check [archivo.sen\|dir\|-]` | Analiza y compila sin ejecutar. |
 | `sen test [ruta...]` | Ejecuta archivos `*.test.sen`. |
 | `sen repl` | Sesión interactiva con `:help`, `:vars`, `:clear`, `:quit`. |
@@ -165,9 +170,9 @@ Más ejemplos listos para ejecutar en [`examples/`](examples/):
 | `sen list` | Lista dependencias y si están instaladas. |
 | `sen search <texto>` | Busca paquetes con el topic `senion-package`. |
 | `sen doctor` | Comprueba binario, plataforma, git, curl y runtime. |
-| `sen version` | Muestra la versión y el formato de bytecode. |
+| `sen version` | Muestra la versión. |
 
-Cuando no se indica archivo, `sen run`, `sen build` y `sen check` buscan primero `entry` en `senion.json` y después `main.sen`. Referencia completa en [`docs/cli.md`](docs/cli.md).
+Cuando no se indica archivo, `sen run` y `sen check` buscan primero `entry` en `senion.json` y después `main.sen`. Sin argumentos, `sen` abre el REPL. Referencia completa en [`docs/cli.md`](docs/cli.md).
 
 ## Paquetes en GitHub
 
@@ -181,7 +186,7 @@ sen search saludos
 
 `sen add` registra la dependencia en `senion.json` y clona el repositorio en `sen_modules/saludos/`. Después, dentro del código:
 
-```senion
+```senion no-check
 use "saludos"
 
 echo(saludar("Ana"))
@@ -199,7 +204,7 @@ Senion no impone un framework. La biblioteca estándar cubre lo necesario:
 - **APIs web:** rutas, parámetros, JSON, HTML, redirecciones y archivos estáticos (`examples/api.sen`).
 - **Integraciones:** ejecuta `git`, `curl` o cualquier proceso con `proc.run` / `proc.shell`.
 
-El servidor HTTP es intencionalmente **single-threaded**, sin runtime asíncrono: suficiente para webhooks y APIs pequeñas. Para producción, colócalo detrás de un proxy inverso con HTTPS. Ver [`docs/despliegue.md`](docs/despliegue.md).
+El servidor HTTP acepta conexiones y lee peticiones en hilos de trabajo, pero ejecuta el handler de una en una en la VM. Así una conexión lenta no bloquea al resto, sin introducir concurrencia dentro del lenguaje. Para producción, colócalo detrás de un proxy inverso con HTTPS. Ver [`docs/despliegue.md`](docs/despliegue.md).
 
 ## Documentación
 
@@ -215,19 +220,20 @@ El servidor HTTP es intencionalmente **single-threaded**, sin runtime asíncrono
 
 ## Estado del proyecto
 
-Senion **1.0.0** es una versión estable del lenguaje y su implementación de referencia:
+Senion **1.0.0-beta.1** es una beta pública del lenguaje y su implementación de referencia. Todavía no se declara estable: quedan pendientes el tipo `bytes`, los ciclos de cierres que escapan y el rendimiento.
 
-- formato de bytecode `1`, magia `SENION01`;
-- extensión de código `.sen`, bytecode `.senc`;
-- compilador y VM sin dependencias de Rust;
-- suite de pruebas del lenguaje en `tests/` y pruebas unitarias en `cargo test`;
-- ejemplos de API y bots verificados.
+- código fuente `.sen` en texto; sin `.senc`, cachés ni formatos binarios propios;
+- compilación a bytecode en memoria y ejecución directa con `sen run` o `sen archivo.sen`;
+- acceso opcional `?.` / `?.[]` y coalescencia segura con `??`;
+- servidor HTTP con lectura concurrente y handler secuencial en la VM;
+- límites de profundidad y de tamaño para entradas hostiles;
+- suite de pruebas del lenguaje en `tests/` y pruebas unitarias en `cargo test`.
 
-El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el núcleo legible, sin dependencias externas y con pruebas son bienvenidas. Consulta [`CONTRIBUTING.md`](CONTRIBUTING.md).
+El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el núcleo legible y con pruebas son bienvenidas. Consulta [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## English
 
-**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, zero external Rust dependencies, a bytecode format, a batteries-included standard library, and GitHub as the package registry.
+**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.1`, not a stable release.
 
 ```bash
 git clone https://github.com/Neveloopp/senion.git
@@ -244,11 +250,11 @@ nombres
     |> each(n -> echo("Hola, {n}!"))
 ```
 
-- Source files: `.sen` · bytecode: `.senc` · binary: `sen`
+- Source files: `.sen` · binary: `sen` · no cache or bytecode files
 - Docs are Spanish-first; the CLI and all error messages are in English.
 - Start with [`docs/lenguaje.md`](docs/lenguaje.md) (Spanish) and the runnable [`examples/`](examples/).
 - Packages: `sen add owner/repo@tag`, then `use "repo"`. See [`docs/paquetes.md`](docs/paquetes.md).
-- Build from source: `cargo build --release` (no crates required).
+- Build from source: `cargo build --release`.
 - **AI origin and license:** Senion was created with artificial intelligence. It is distributed under the MIT license; redistribution must preserve the copyright notice and attribution to the original repository ([`LICENSE`](LICENSE), [`NOTICE`](NOTICE)).
 
 ## Estructura del repositorio
@@ -256,14 +262,15 @@ nombres
 ```
 .
 ├── assets/              logotipo, iconos y vista social
-├── bin/                 binario Linux x86_64 estático (en la distribución)
 ├── docs/                documentación (español)
 ├── examples/            programas ejecutables
 ├── src/                 lexer, parser, compilador, VM, CLI, paquetes
 ├── tests/               pruebas del lenguaje (*.test.sen)
+├── tools/               comprobación de bloques de documentación
 ├── .github/workflows/   CI y publicación de releases
-├── install.sh           instalador multiplataforma
-├── Cargo.toml           metadatos del compilador (sin dependencias)
+├── install.sh           instalador para Linux, macOS y Termux
+├── install.ps1          instalador para Windows
+├── Cargo.toml           metadatos del compilador
 ├── LICENSE / NOTICE     licencia MIT y atribución
 ├── SECURITY.md          política de seguridad
 └── Makefile             atajos de desarrollo y distribución

@@ -411,11 +411,11 @@ Requiere `curl` en `PATH`. HTTPS lo gestiona curl; Senion no incluye una pila TL
 | `http.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
 | `http.post_json(url, valor, opciones?)` | Serializa el valor, añade `content-type: application/json` y parsea la respuesta. |
 
-Opciones: `{headers: {}, query: {}, timeout: segundos, body: "..."}`. `body` se ignora en las funciones que reciben cuerpo explícito.
+Opciones: `{headers: {}, query: {}, timeout: segundos, body: "..."}`. `body` se ignora en las funciones que reciben cuerpo explícito. `timeout` es el límite de `curl` (30 segundos por defecto), no el tiempo de espera del servidor remoto. En long polling, usa un valor mayor que el `timeout` de la URL; por ejemplo, `getUpdates?timeout=30` con `{timeout: 45}`.
 
 Respuesta de `http.get/post/...`:
 
-```senion
+```text
 {
     status: 200,
     ok: true,
@@ -424,7 +424,13 @@ Respuesta de `http.get/post/...`:
 }
 ```
 
-Si curl falla antes de obtener respuesta: `{status: 0, ok: false, body: "", error: "..."}`. `get_json` y `post_json` devuelven directamente el valor JSON; si el cuerpo no es JSON, lanzan un error.
+Si curl falla antes de obtener respuesta: `{status: 0, ok: false, body: "", error: "..."}`. `get_json` y `post_json` devuelven directamente el valor JSON. Si hay un fallo de red o el cuerpo no es JSON, el error incluye el estado HTTP, la causa y un fragmento del cuerpo:
+
+```
+http.get_json: HTTP 502 returned invalid JSON (unexpected character); body: <html>...
+```
+
+La URL y las cabeceras no se pasan como argumentos de `curl`: van en un archivo de configuración privado (`0600`), así que los tokens no aparecen en `ps`.
 
 ```senion
 respuesta := http.get("https://api.github.com/repos/Neveloopp/senion", {
@@ -442,7 +448,7 @@ end
 
 | Función | Descripción |
 | --- | --- |
-| `web.serve(puerto, handler, opciones?)` | Servidor HTTP bloqueante. Opciones: `host` (por defecto `0.0.0.0`) y `log` (por defecto `true`). |
+| `web.serve(puerto, handler, opciones?)` | Servidor HTTP. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). |
 | `web.serve_static(puerto, raíz, opciones?)` | Sirve archivos estáticos con `index.html`. |
 | `web.text(cuerpo, estado?, content_type?)` | Respuesta de texto. |
 | `web.html(cuerpo, estado?)` | Respuesta HTML. |
@@ -492,7 +498,7 @@ web.serve(8080, fn(req)
 end, {host: "127.0.0.1", log: true})
 ```
 
-`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). El servidor es single-threaded, sin HTTPS ni WebSockets; para producción usa un proxy inverso.
+`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). Las conexiones se leen en hilos de trabajo, pero los handlers se ejecutan de uno en uno en la VM. No hay HTTPS ni WebSockets; para producción usa un proxy inverso.
 
 ## URLs
 

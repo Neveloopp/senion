@@ -47,6 +47,7 @@ pub enum TokenKind {
     Comma,
     Colon,
     Dot,
+    QuestionDot,
     DotDot,
     DotDotEq,
     Ellipsis,
@@ -125,6 +126,7 @@ impl TokenKind {
             TokenKind::Comma => "`,`".into(),
             TokenKind::Colon => "`:`".into(),
             TokenKind::Dot => "`.`".into(),
+            TokenKind::QuestionDot => "`?.`".into(),
             TokenKind::DotDot => "`..`".into(),
             TokenKind::DotDotEq => "`..=`".into(),
             TokenKind::Ellipsis => "`...`".into(),
@@ -444,6 +446,9 @@ impl Lexer {
                         if self.peek() == Some('?') {
                             self.bump();
                             TokenKind::Coalesce
+                        } else if self.peek() == Some('.') {
+                            self.bump();
+                            TokenKind::QuestionDot
                         } else {
                             return Err(Diagnostic::error("unexpected `?`", start));
                         }
@@ -486,7 +491,10 @@ impl Lexer {
                         .filter(|c| **c != '_')
                         .collect();
                     if digits.is_empty() {
-                        return Err(Diagnostic::error("missing digits after radix prefix", start));
+                        return Err(Diagnostic::error(
+                            "missing digits after radix prefix",
+                            start,
+                        ));
                     }
                     return i64::from_str_radix(&digits, radix)
                         .map(TokenKind::Int)
@@ -581,8 +589,7 @@ impl Lexer {
                 }
                 Some(c) if c == quote => {
                     if triple {
-                        if self.peek2() == Some(quote)
-                            && self.chars.get(self.i + 2) == Some(&quote)
+                        if self.peek2() == Some(quote) && self.chars.get(self.i + 2) == Some(&quote)
                         {
                             self.bump();
                             self.bump();
@@ -643,7 +650,10 @@ impl Lexer {
                                 Diagnostic::error("invalid unicode escape", self.pos())
                             })?;
                             let ch = char::from_u32(n).ok_or_else(|| {
-                                Diagnostic::error("unicode escape is not a scalar value", self.pos())
+                                Diagnostic::error(
+                                    "unicode escape is not a scalar value",
+                                    self.pos(),
+                                )
                             })?;
                             buf.push(ch);
                         }
@@ -792,12 +802,12 @@ mod tests {
     #[test]
     fn newlines_inside_brackets_are_separators() {
         let k = kinds("[\n1,\n2\n]\nx");
-        let newlines = k
-            .iter()
-            .filter(|t| matches!(t, TokenKind::Newline))
-            .count();
+        let newlines = k.iter().filter(|t| matches!(t, TokenKind::Newline)).count();
         assert_eq!(newlines, 4);
-        let first_newline = k.iter().position(|t| matches!(t, TokenKind::Newline)).unwrap();
+        let first_newline = k
+            .iter()
+            .position(|t| matches!(t, TokenKind::Newline))
+            .unwrap();
         assert!(matches!(k[first_newline + 1], TokenKind::Int(1)));
     }
 }

@@ -1,9 +1,7 @@
 use std::rc::Rc;
 
 use crate::ast::*;
-use crate::bytecode::{
-    BinCode, Const, FunctionProto, Instr, Op, Pat, ProgramImage, UnCode,
-};
+use crate::bytecode::{BinCode, Const, FunctionProto, Instr, Op, Pat, ProgramImage, UnCode};
 use crate::diag::{Diagnostic, PResult, Pos, SourceMap};
 
 /// Compile a fully loaded program. `keep_last_value` is used by the REPL so the
@@ -68,6 +66,9 @@ pub fn compile_entry(
 struct FnCtx {
     code: Vec<Instr>,
     loops: Vec<LoopCtx>,
+    /// While compiling the left side of `??`, field and index reads tolerate
+    /// missing values so `map.optional ?? default` works as documented.
+    safe_access: bool,
 }
 
 impl FnCtx {
@@ -79,10 +80,7 @@ impl FnCtx {
 
     fn patch(&mut self, index: usize, target: usize) {
         match &mut self.code[index].op {
-            Op::Jump(a)
-            | Op::JumpIfFalse(a)
-            | Op::JumpIfNotNil(a)
-            | Op::IterNext(a) => *a = target,
+            Op::Jump(a) | Op::JumpIfFalse(a) | Op::JumpIfNotNil(a) | Op::IterNext(a) => *a = target,
             Op::TryPat(_, a) => *a = target,
             _ => panic!("attempt to patch a non-jump instruction"),
         }
@@ -229,13 +227,7 @@ impl Compiler {
         Ok(())
     }
 
-    fn while_loop(
-        &mut self,
-        ctx: &mut FnCtx,
-        cond: &Expr,
-        body: &[Stmt],
-        pos: Pos,
-    ) -> PResult<()> {
+    fn while_loop(&mut self, ctx: &mut FnCtx, cond: &Expr, body: &[Stmt], pos: Pos) -> PResult<()> {
         let start = ctx.here();
         self.expr(ctx, cond)?;
         let exit = ctx.emit(Op::JumpIfFalse(0), pos);
@@ -297,20 +289,18 @@ impl Compiler {
         value: &Expr,
     ) -> PResult<()> {
         match &target.kind {
-            ExprKind::Ident(name) => {
-                match op {
-                    AssignOp::Set => {
-                        self.expr(ctx, value)?;
-                        ctx.emit(Op::Set(name.clone()), target.pos);
-                    }
-                    other => {
-                        ctx.emit(Op::Get(name.clone()), target.pos);
-                        self.expr(ctx, value)?;
-                        ctx.emit(Op::Binary(bin_code(other, target.pos)?), target.pos);
-                        ctx.emit(Op::Set(name.clone()), target.pos);
-                    }
+            ExprKind::Ident(name) => match op {
+                AssignOp::Set => {
+                    self.expr(ctx, value)?;
+                    ctx.emit(Op::Set(name.clone()), target.pos);
                 }
-            }
+                other => {
+                    ctx.emit(Op::Get(name.clone()), target.pos);
+                    self.expr(ctx, value)?;
+                    ctx.emit(Op::Binary(bin_code(other, target.pos)?), target.pos);
+                    ctx.emit(Op::Set(name.clone()), target.pos);
+                }
+            },
             ExprKind::Index { obj, index } => {
                 let obj_t = self.fresh_temp("obj");
                 let idx_t = self.fresh_temp("idx");
@@ -357,12 +347,7 @@ impl Compiler {
                     ctx.emit(Op::SetField(name.clone()), target.pos);
                 }
             }
-            _ => {
-                return Err(Diagnostic::error(
-                    "invalid assignment target",
-                    target.pos,
-                ))
-            }
+            _ => return Err(Diagnostic::error("invalid assignment target", target.pos)),
         }
         Ok(())
     }
@@ -422,11 +407,34 @@ impl Compiler {
             ExprKind::Index { obj, index } => {
                 self.expr(ctx, obj)?;
                 self.expr(ctx, index)?;
-                ctx.emit(Op::Index, expr.pos);
+                ctx.emit(
+                    if ctx.safe_access {
+                        Op::IndexOpt
+                    } else {
+                        Op::Index
+                    },
+                    expr.pos,
+                );
             }
             ExprKind::Field { obj, name } => {
                 self.expr(ctx, obj)?;
-                ctx.emit(Op::Field(name.clone()), expr.pos);
+                ctx.emit(
+                    if ctx.safe_access {
+                        Op::FieldOpt(name.clone())
+                    } else {
+                        Op::Field(name.clone())
+                    },
+                    expr.pos,
+                );
+            }
+            ExprKind::OptionalIndex { obj, index } => {
+                self.expr(ctx, obj)?;
+                self.expr(ctx, index)?;
+                ctx.emit(Op::IndexOpt, expr.pos);
+            }
+            ExprKind::OptionalField { obj, name } => {
+                self.expr(ctx, obj)?;
+                ctx.emit(Op::FieldOpt(name.clone()), expr.pos);
             }
             ExprKind::Unary { op, expr: inner } => {
                 self.expr(ctx, inner)?;
@@ -438,28 +446,30 @@ impl Compiler {
                     expr.pos,
                 );
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                match op {
-                    BinOp::And | BinOp::Or => {
-                        self.short_circuit(ctx, *op, lhs, rhs, expr.pos)?;
-                    }
-                    BinOp::Coalesce => {
-                        self.expr(ctx, lhs)?;
-                        let done = ctx.emit(Op::JumpIfNotNil(0), expr.pos);
-                        self.expr(ctx, rhs)?;
-                        let end = ctx.here();
-                        ctx.patch(done, end);
-                    }
-                    other => {
-                        self.expr(ctx, lhs)?;
-                        self.expr(ctx, rhs)?;
-                        let code = BinCode::from_ast(*other).ok_or_else(|| {
-                            Diagnostic::error("unsupported binary operator", expr.pos)
-                        })?;
-                        ctx.emit(Op::Binary(code), expr.pos);
-                    }
+            ExprKind::Binary { op, lhs, rhs } => match op {
+                BinOp::And | BinOp::Or => {
+                    self.short_circuit(ctx, *op, lhs, rhs, expr.pos)?;
                 }
-            }
+                BinOp::Coalesce => {
+                    let previous = ctx.safe_access;
+                    ctx.safe_access = true;
+                    let lhs_result = self.expr(ctx, lhs);
+                    ctx.safe_access = previous;
+                    lhs_result?;
+                    let done = ctx.emit(Op::JumpIfNotNil(0), expr.pos);
+                    self.expr(ctx, rhs)?;
+                    let end = ctx.here();
+                    ctx.patch(done, end);
+                }
+                other => {
+                    self.expr(ctx, lhs)?;
+                    self.expr(ctx, rhs)?;
+                    let code = BinCode::from_ast(*other).ok_or_else(|| {
+                        Diagnostic::error("unsupported binary operator", expr.pos)
+                    })?;
+                    ctx.emit(Op::Binary(code), expr.pos);
+                }
+            },
             ExprKind::When {
                 branches,
                 otherwise,
@@ -510,10 +520,7 @@ impl Compiler {
                 if let Some(otherwise) = otherwise {
                     self.block_value(ctx, otherwise)?;
                 } else {
-                    ctx.emit(
-                        Op::Fail("no match case matched the value".into()),
-                        expr.pos,
-                    );
+                    ctx.emit(Op::Fail("no match case matched the value".into()), expr.pos);
                 }
                 let end = ctx.here();
                 for jump in end_jumps {

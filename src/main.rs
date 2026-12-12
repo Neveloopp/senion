@@ -2,7 +2,6 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use senion::bytecode;
 use senion::compiler;
 use senion::diag::SourceMap;
 use senion::lexer::Lexer;
@@ -15,12 +14,13 @@ use senion::VERSION;
 const HELP: &str = r#"Senion — small language, big leverage.
 
 Usage:
+  sen <file.sen> [args...]         Run a source file
   sen run <file.sen> [args...]     Run a source file
-  sen build <file.sen> [-o out]    Compile to bytecode (.senc)
-  sen exec <file.senc> [args...]   Run a compiled artifact
+  sen -e '<código>' [args...]      Run inline code
+  sen - [args...]                  Run source read from stdin
   sen check <file.sen|dir|->       Parse and compile without running
   sen test [path...]               Run *.test.sen files
-  sen repl                         Interactive session
+  sen repl                         Interactive session (default)
 
 Projects and GitHub packages:
   sen new <name>                   Create a new project
@@ -33,22 +33,49 @@ Projects and GitHub packages:
 
 Utilities:
   sen doctor                       Check the installation
+  sen upgrade                      Install the latest release
+  sen uninstall                    Remove the binary and PATH entry
   sen version                      Print version information
   sen help                         Show this help
 "#;
 
+const PROFILE_BEGIN: &str = "# >>> senion >>>";
+const PROFILE_END: &str = "# <<< senion <<<";
+
 fn main() -> ExitCode {
+    // Deeply nested values and diagnostics can use a lot of native stack. A
+    // dedicated thread with a large stack keeps hostile input from killing the
+    // process before the parser/JSON depth limits report a normal error.
+    match std::thread::Builder::new()
+        .name("senion".into())
+        .stack_size(64 * 1024 * 1024)
+        .spawn(run_cli)
+    {
+        Ok(handle) => match handle.join() {
+            Ok(code) => code,
+            Err(_) => ExitCode::from(70),
+        },
+        Err(_) => run_cli(),
+    }
+}
+
+fn run_cli() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        print!("{HELP}");
-        return ExitCode::SUCCESS;
+        return match cmd_repl(&[]) {
+            Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let command = args[0].as_str();
     let rest = &args[1..];
     let result = match command {
         "run" | "r" => cmd_run(rest),
-        "build" | "b" => cmd_build(rest),
-        "exec" | "x" => cmd_exec(rest),
+        "-e" => cmd_eval(rest),
+        "-" => cmd_stdin(rest),
         "check" | "c" => cmd_check(rest),
         "test" | "t" => cmd_test(rest),
         "repl" => cmd_repl(rest),
@@ -60,15 +87,17 @@ fn main() -> ExitCode {
         "list" | "deps" => cmd_list(rest),
         "search" => cmd_search(rest),
         "doctor" => cmd_doctor(rest),
+        "upgrade" => cmd_upgrade(rest),
+        "uninstall" => cmd_uninstall(rest),
         "version" | "-v" | "--version" => {
             println!("sen {VERSION}");
-            println!("bytecode format {}", bytecode::FORMAT_VERSION);
             Ok(0)
         }
         "help" | "-h" | "--help" => {
             print!("{HELP}");
             Ok(0)
         }
+        other if is_script_path(other) => cmd_run(&args),
         other => {
             eprintln!("error: unknown command `{other}`\n");
             print!("{HELP}");
@@ -86,6 +115,13 @@ fn main() -> ExitCode {
 
 fn usage(message: &str) -> Result<i32, String> {
     Err(format!("error: {message}\n\nRun `sen help` for usage."))
+}
+
+/// `sen file.sen` and shebang execution pass a filesystem path as the first
+/// argument. Everything else is a subcommand.
+fn is_script_path(path: &str) -> bool {
+    let candidate = Path::new(path);
+    candidate.is_file() && (path.ends_with(".sen") || path.contains('/') || path.contains('\\'))
 }
 
 /// Find the entry point of a project directory: `senion.json` first, then
@@ -141,6 +177,47 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
             return Ok(1);
         }
     };
+    run_loaded(loaded, Some(path.display().to_string()), program_args)
+}
+
+fn cmd_eval(args: &[String]) -> Result<i32, String> {
+    let Some(code) = args.first() else {
+        return usage("sen -e needs a code argument");
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let loaded = match loader::load_source("<eval>", code, &cwd) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprint!("{}", error.render());
+            return Ok(1);
+        }
+    };
+    run_loaded(loaded, Some("<eval>".into()), args[1..].to_vec())
+}
+
+fn cmd_stdin(args: &[String]) -> Result<i32, String> {
+    let mut text = String::new();
+    io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|error| format!("error: could not read stdin: {error}"))?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let loaded = match loader::load_source("<stdin>", &text, &cwd) {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            eprint!("{}", error.render());
+            return Ok(1);
+        }
+    };
+    run_loaded(loaded, Some("<stdin>".into()), args.to_vec())
+}
+
+/// Compile an already loaded source and run it. Compilation stays in memory:
+/// Senion never writes bytecode or cache files.
+fn run_loaded(
+    loaded: loader::Loaded,
+    program_path: Option<String>,
+    program_args: Vec<String>,
+) -> Result<i32, String> {
     let image = match compiler::compile_program(&loaded.program, loaded.sources.clone(), false) {
         Ok(image) => image,
         Err(diagnostic) => {
@@ -150,89 +227,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     };
     let mut vm = Vm::new();
     vm.args = program_args;
-    vm.program_path = Some(path.display().to_string());
-    match vm.run_image_with_main(image) {
-        Ok(_) => Ok(0),
-        Err(error) => {
-            eprint!("{}", error.render(&vm.sources));
-            Ok(1)
-        }
-    }
-}
-
-fn cmd_build(args: &[String]) -> Result<i32, String> {
-    let mut input: Option<&String> = None;
-    let mut output: Option<PathBuf> = None;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-o" | "--output" => {
-                i += 1;
-                let Some(path) = args.get(i) else {
-                    return usage("sen build -o needs a path");
-                };
-                output = Some(PathBuf::from(path));
-            }
-            other if other.starts_with('-') => {
-                return usage(&format!("unknown build option `{other}`"));
-            }
-            _ => {
-                if input.is_some() {
-                    return usage("sen build accepts only one source file");
-                }
-                input = Some(&args[i]);
-            }
-        }
-        i += 1;
-    }
-    let Some(input) = source_path(input) else {
-        return usage("no Senion entry found; pass a .sen file or run inside a project");
-    };
-    let loaded = match loader::load_program(&input) {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            eprint!("{}", error.render());
-            return Ok(1);
-        }
-    };
-    let image = match compiler::compile_program(&loaded.program, loaded.sources.clone(), false) {
-        Ok(image) => image,
-        Err(diagnostic) => {
-            eprint!("{}", loaded.sources.render(&diagnostic));
-            return Ok(1);
-        }
-    };
-    let output = output.unwrap_or_else(|| input.with_extension("senc"));
-    let bytes = bytecode::encode(&image);
-    std::fs::write(&output, &bytes)
-        .map_err(|error| format!("error: could not write {}: {error}", output.display()))?;
-    println!(
-        "built {} ({} instructions, {} bytes)",
-        output.display(),
-        image
-            .protos
-            .iter()
-            .map(|proto| proto.code.len())
-            .sum::<usize>(),
-        bytes.len()
-    );
-    Ok(0)
-}
-
-fn cmd_exec(args: &[String]) -> Result<i32, String> {
-    let mut rest = args;
-    if rest.first().map(|arg| arg == "--").unwrap_or(false) {
-        rest = &rest[1..];
-    }
-    let Some(path) = rest.first() else {
-        return usage("sen exec needs a .senc file");
-    };
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("error: could not read {path}: {error}"))?;
-    let image = bytecode::decode(&bytes).map_err(|error| format!("error: {error}"))?;
-    let mut vm = Vm::new();
-    vm.args = rest[1..].to_vec();
-    vm.program_path = Some(path.clone());
+    vm.program_path = program_path;
     match vm.run_image_with_main(image) {
         Ok(_) => Ok(0),
         Err(error) => {
@@ -265,11 +260,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
                         continue;
                     }
                 };
-                match compiler::compile_program(
-                    &loaded.program,
-                    loaded.sources.clone(),
-                    false,
-                ) {
+                match compiler::compile_program(&loaded.program, loaded.sources.clone(), false) {
                     Ok(_) => println!("ok {}", file.display()),
                     Err(diagnostic) => {
                         eprint!("{}", loaded.sources.render(&diagnostic));
@@ -417,7 +408,8 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
                 continue;
             }
         };
-        let image = match compiler::compile_program(&loaded.program, loaded.sources.clone(), false) {
+        let image = match compiler::compile_program(&loaded.program, loaded.sources.clone(), false)
+        {
             Ok(image) => image,
             Err(diagnostic) => {
                 eprint!("{}", loaded.sources.render(&diagnostic));
@@ -496,7 +488,14 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
                 ":vars" => {
                     let root = vm.root.borrow();
                     let names: Vec<&String> = root.vars.keys().collect();
-                    println!("{}", names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", "));
+                    println!(
+                        "{}",
+                        names
+                            .iter()
+                            .map(|name| name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                     continue;
                 }
                 _ => {}
@@ -554,7 +553,12 @@ fn cmd_new(args: &[String]) -> Result<i32, String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| name.clone());
-    if path.exists() && path.read_dir().map(|mut dir| dir.next().is_some()).unwrap_or(false) {
+    if path.exists()
+        && path
+            .read_dir()
+            .map(|mut dir| dir.next().is_some())
+            .unwrap_or(false)
+    {
         return Err(format!(
             "error: {} already exists and is not empty",
             path.display()
@@ -595,7 +599,10 @@ fn cmd_add(args: &[String]) -> Result<i32, String> {
 
 fn cmd_install(args: &[String]) -> Result<i32, String> {
     let force = args.iter().any(|arg| arg == "--force");
-    if args.iter().any(|arg| !matches!(arg.as_str(), "--force" | "-f")) {
+    if args
+        .iter()
+        .any(|arg| !matches!(arg.as_str(), "--force" | "-f"))
+    {
         return usage("usage: sen install [--force]");
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -672,7 +679,6 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
         return usage("usage: sen doctor");
     }
     println!("Senion {VERSION}");
-    println!("  bytecode format  {}", bytecode::FORMAT_VERSION);
     println!(
         "  platform         {} / {} ({})",
         std::env::consts::OS,
@@ -692,11 +698,17 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
             .unwrap_or_else(|_| "<unknown>".into())
     );
     println!("  git              {}", tool_version("git", &["--version"]));
-    println!("  curl             {}", tool_version("curl", &["--version"]));
+    println!(
+        "  curl             {}",
+        tool_version("curl", &["--version"])
+    );
     #[cfg(windows)]
     println!("  shell            {}", tool_version("cmd", &["/C", "ver"]));
     #[cfg(not(windows))]
-    println!("  shell            {}", tool_version("sh", &["-c", "echo shell ok"]));
+    println!(
+        "  shell            {}",
+        tool_version("sh", &["-c", "echo shell ok"])
+    );
 
     let temp = std::env::temp_dir().join(format!("senion-doctor-{}", std::process::id()));
     let temp_ok = std::fs::write(&temp, b"ok")
@@ -715,9 +727,7 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
         let image = compiler::compile_program(&loaded.program, loaded.sources, true)
             .map_err(|e| e.message)?;
         let mut vm = Vm::new();
-        let value = vm
-            .run_image(image)
-            .map_err(|e| e.render(&vm.sources))?;
+        let value = vm.run_image(image).map_err(|e| e.render(&vm.sources))?;
         if value.as_int() == Some(2) {
             Ok(())
         } else {
@@ -738,4 +748,156 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
         println!("\nNote: install curl to use http.* and web search.");
     }
     Ok(0)
+}
+fn release_repo() -> Result<String, String> {
+    let repo = std::env::var("SENION_REPO").unwrap_or_else(|_| "Neveloopp/senion".into());
+    let valid = repo
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if !valid || !repo.contains('/') {
+        return Err("error: SENION_REPO must look like owner/repository".into());
+    }
+    Ok(repo)
+}
+
+fn cmd_upgrade(args: &[String]) -> Result<i32, String> {
+    if !args.is_empty() {
+        return usage("usage: sen upgrade");
+    }
+    let repo = release_repo()?;
+    #[cfg(unix)]
+    let status = {
+        let url = format!("https://github.com/{repo}/releases/latest/download/install.sh");
+        let script = format!(
+            "if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 {url} | sh; \
+             elif command -v wget >/dev/null 2>&1; then wget -qO- {url} | sh; \
+             else echo 'error: curl or wget is required' >&2; exit 1; fi"
+        );
+        Command::new("sh").arg("-c").arg(script).status()
+    };
+    #[cfg(windows)]
+    let status = {
+        let url = format!("https://github.com/{repo}/releases/latest/download/install.ps1");
+        let script = format!(
+            "$ProgressPreference='SilentlyContinue'; irm {} | iex",
+            ps_quote(&url)
+        );
+        Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
+            .status()
+    };
+    match status {
+        Ok(status) if status.success() => Ok(0),
+        Ok(status) => Err(format!("error: installer exited with {status}")),
+        Err(error) => Err(format!("error: could not start the installer: {error}")),
+    }
+}
+
+fn cmd_uninstall(args: &[String]) -> Result<i32, String> {
+    if !args.is_empty() {
+        return usage("usage: sen uninstall");
+    }
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("error: could not locate the sen binary: {error}"))?;
+    #[cfg(unix)]
+    {
+        for profile in profile_files() {
+            strip_profile_block(&profile);
+        }
+        match std::fs::remove_file(&executable) {
+            Ok(()) => println!("Removed {}", executable.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                println!("{} was already removed", executable.display())
+            }
+            Err(error) => {
+                return Err(format!(
+                    "error: could not remove {}: {error}",
+                    executable.display()
+                ))
+            }
+        }
+        println!("Open a new terminal to refresh PATH.");
+        return Ok(0);
+    }
+    #[cfg(windows)]
+    {
+        let directory = executable
+            .parent()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let script = format!(
+            "$p=[Environment]::GetEnvironmentVariable('Path','User'); \
+             if ($p) {{ $new=($p -split ';' | Where-Object {{ $_ -ne {} }}) -join ';'; \
+             [Environment]::SetEnvironmentVariable('Path',$new,'User') }}",
+            ps_quote(&directory)
+        );
+        let _ = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .status();
+        let _ = Command::new("cmd")
+            .args([
+                "/C",
+                &format!(
+                    "ping 127.0.0.1 -n 3 >NUL & del /F /Q \"{}\"",
+                    executable.display()
+                ),
+            ])
+            .spawn();
+        println!("Removed {} from the user PATH.", directory);
+        println!("The binary will be deleted when this process exits.");
+        return Ok(0);
+    }
+    #[allow(unreachable_code)]
+    Ok(0)
+}
+
+#[cfg(unix)]
+fn profile_files() -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+        return files;
+    };
+    for name in [".bashrc", ".zshrc", ".profile"] {
+        files.push(home.join(name));
+    }
+    files.push(home.join(".config/fish/config.fish"));
+    files
+}
+
+#[cfg(unix)]
+fn strip_profile_block(path: &Path) {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    if !text.contains(PROFILE_BEGIN) {
+        return;
+    }
+    let mut output = String::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.trim() == PROFILE_BEGIN {
+            inside = true;
+            continue;
+        }
+        if inside && line.trim() == PROFILE_END {
+            inside = false;
+            continue;
+        }
+        if !inside {
+            output.push_str(line);
+            output.push('\n');
+        }
+    }
+    let _ = std::fs::write(path, output);
+}
+
+#[cfg(windows)]
+fn ps_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
 }

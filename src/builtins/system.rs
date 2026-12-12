@@ -10,9 +10,7 @@ use crate::diag::{RuntimeError, VResult};
 use crate::value::{IterState, Value};
 use crate::vm::Vm;
 
-use super::helpers::{
-    arity, int_arg, native, namespace, number_arg, optional_int, text_arg,
-};
+use super::helpers::{arity, int_arg, namespace, native, number_arg, optional_int, text_arg};
 use super::Globals;
 
 pub fn install(env: &mut Globals) {
@@ -158,9 +156,9 @@ fn b_round(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     match &args[0] {
         Value::Int(n) if digits >= 0 => Ok(Value::Int(*n)),
         value => {
-            let number = value.as_f64().ok_or_else(|| {
-                RuntimeError::new("math.round: expected a number")
-            })?;
+            let number = value
+                .as_f64()
+                .ok_or_else(|| RuntimeError::new("math.round: expected a number"))?;
             if digits <= 0 {
                 let shift = (-digits).clamp(0, 308) as i32;
                 let factor = 10f64.powi(shift);
@@ -190,7 +188,9 @@ fn b_sqrt(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "math.sqrt")?;
     let value = number_arg(args, 0, "math.sqrt")?;
     if value < 0.0 {
-        return Err(RuntimeError::new("math.sqrt: cannot take the square root of a negative number"));
+        return Err(RuntimeError::new(
+            "math.sqrt: cannot take the square root of a negative number",
+        ));
     }
     Ok(Value::Float(value.sqrt()))
 }
@@ -220,10 +220,10 @@ fn b_pow(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 
 fn math_values(args: &[Value], name: &str) -> VResult<Vec<f64>> {
     let values: Vec<Value> = if args.len() == 1 && args[0].as_f64().is_none() {
-        let mut iterator = IterState::new(&args[0])
+        let iterator = IterState::new(&args[0])
             .map_err(|error| RuntimeError::new(format!("{name}: {error}")))?;
         let mut out = Vec::new();
-        while let Some(value) = iterator.next() {
+        for value in iterator {
             out.push(value);
         }
         out
@@ -231,7 +231,9 @@ fn math_values(args: &[Value], name: &str) -> VResult<Vec<f64>> {
         args.to_vec()
     };
     if values.is_empty() {
-        return Err(RuntimeError::new(format!("{name}: expected at least one number")));
+        return Err(RuntimeError::new(format!(
+            "{name}: expected at least one number"
+        )));
     }
     values
         .iter()
@@ -273,7 +275,9 @@ fn b_clamp(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let low = number_arg(args, 1, "math.clamp")?;
     let high = number_arg(args, 2, "math.clamp")?;
     if low > high {
-        return Err(RuntimeError::new("math.clamp: low bound is greater than high bound"));
+        return Err(RuntimeError::new(
+            "math.clamp: low bound is greater than high bound",
+        ));
     }
     Ok(Value::Float(value.clamp(low, high)))
 }
@@ -334,7 +338,9 @@ fn b_factorial(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "math.factorial")?;
     let mut n = int_arg(args, 0, "math.factorial")?;
     if n < 0 {
-        return Err(RuntimeError::new("math.factorial: expected a non-negative integer"));
+        return Err(RuntimeError::new(
+            "math.factorial: expected a non-negative integer",
+        ));
     }
     let mut result: i64 = 1;
     while n > 1 {
@@ -358,7 +364,9 @@ fn unary_math(name: &str, args: &[Value], func: fn(f64) -> f64) -> VResult<Value
     let value = number_arg(args, 0, name)?;
     let result = func(value);
     if result.is_nan() {
-        Err(RuntimeError::new(format!("{name}: result is not a real number")))
+        Err(RuntimeError::new(format!(
+            "{name}: result is not a real number"
+        )))
     } else {
         Ok(Value::Float(result))
     }
@@ -431,12 +439,16 @@ fn b_exp(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 
 fn b_is_nan(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "math.is_nan")?;
-    Ok(Value::Bool(matches!(&args[0], Value::Float(f) if f.is_nan())))
+    Ok(Value::Bool(
+        matches!(&args[0], Value::Float(f) if f.is_nan()),
+    ))
 }
 
 fn b_is_inf(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "math.is_inf")?;
-    Ok(Value::Bool(matches!(&args[0], Value::Float(f) if f.is_infinite())))
+    Ok(Value::Bool(
+        matches!(&args[0], Value::Float(f) if f.is_infinite()),
+    ))
 }
 
 fn b_is_finite(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -512,10 +524,12 @@ fn b_fs_read_or(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_fs_read_lines(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "fs.read_lines")?;
     let path = path_buf(args, 0, "fs.read_lines")?;
-    let text = std::fs::read_to_string(&path)
-        .map_err(|error| io_error("fs.read_lines", &path, error))?;
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| io_error("fs.read_lines", &path, error))?;
     Ok(Value::list(
-        text.lines().map(|line| Value::text(line.to_string())).collect(),
+        text.lines()
+            .map(|line| Value::text(line.to_string()))
+            .collect(),
     ))
 }
 
@@ -523,23 +537,21 @@ fn b_fs_write(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "fs.write")?;
     let path = path_buf(args, 0, "fs.write")?;
     let text = text_arg(args, 1, "fs.write")?;
-    std::fs::write(&path, text)
-        .map_err(|error| io_error("fs.write", &path, error))?;
+    std::fs::write(&path, text).map_err(|error| io_error("fs.write", &path, error))?;
     Ok(Value::text(path.to_string_lossy().into_owned()))
 }
 
 fn b_fs_write_lines(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "fs.write_lines")?;
     let path = path_buf(args, 0, "fs.write_lines")?;
-    let mut iterator = IterState::new(&args[1])
+    let iterator = IterState::new(&args[1])
         .map_err(|error| RuntimeError::new(format!("fs.write_lines: {error}")))?;
     let mut text = String::new();
-    while let Some(value) = iterator.next() {
+    for value in iterator {
         text.push_str(&value.to_text());
         text.push('\n');
     }
-    std::fs::write(&path, text)
-        .map_err(|error| io_error("fs.write_lines", &path, error))?;
+    std::fs::write(&path, text).map_err(|error| io_error("fs.write_lines", &path, error))?;
     Ok(Value::text(path.to_string_lossy().into_owned()))
 }
 
@@ -575,8 +587,8 @@ fn b_fs_is_dir(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_fs_remove(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "fs.remove")?;
     let path = path_buf(args, 0, "fs.remove")?;
-    let metadata = std::fs::symlink_metadata(&path)
-        .map_err(|error| io_error("fs.remove", &path, error))?;
+    let metadata =
+        std::fs::symlink_metadata(&path).map_err(|error| io_error("fs.remove", &path, error))?;
     if metadata.is_dir() {
         std::fs::remove_dir(&path).map_err(|error| io_error("fs.remove", &path, error))
     } else {
@@ -687,8 +699,7 @@ fn b_fs_rename(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_fs_size(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "fs.size")?;
     let path = path_buf(args, 0, "fs.size")?;
-    let metadata =
-        std::fs::metadata(&path).map_err(|error| io_error("fs.size", &path, error))?;
+    let metadata = std::fs::metadata(&path).map_err(|error| io_error("fs.size", &path, error))?;
     i64::try_from(metadata.len())
         .map(Value::Int)
         .map_err(|_| RuntimeError::new("fs.size: file is too large"))
@@ -697,8 +708,8 @@ fn b_fs_size(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_fs_modified_ms(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "fs.modified_ms")?;
     let path = path_buf(args, 0, "fs.modified_ms")?;
-    let metadata = std::fs::metadata(&path)
-        .map_err(|error| io_error("fs.modified_ms", &path, error))?;
+    let metadata =
+        std::fs::metadata(&path).map_err(|error| io_error("fs.modified_ms", &path, error))?;
     let modified = metadata
         .modified()
         .map_err(|_| RuntimeError::new("fs.modified_ms: modification time is not available"))?;
@@ -714,22 +725,27 @@ fn b_fs_read_bytes(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let path = path_buf(args, 0, "fs.read_bytes")?;
     let bytes = std::fs::read(&path).map_err(|error| io_error("fs.read_bytes", &path, error))?;
     Ok(Value::list(
-        bytes.into_iter().map(|byte| Value::Int(byte as i64)).collect(),
+        bytes
+            .into_iter()
+            .map(|byte| Value::Int(byte as i64))
+            .collect(),
     ))
 }
 
 fn b_fs_write_bytes(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "fs.write_bytes")?;
     let path = path_buf(args, 0, "fs.write_bytes")?;
-    let mut iterator = IterState::new(&args[1])
+    let iterator = IterState::new(&args[1])
         .map_err(|error| RuntimeError::new(format!("fs.write_bytes: {error}")))?;
     let mut bytes = Vec::new();
-    while let Some(value) = iterator.next() {
+    for value in iterator {
         let byte = value
             .as_int()
             .ok_or_else(|| RuntimeError::new("fs.write_bytes: every byte must be an integer"))?;
         if !(0..=255).contains(&byte) {
-            return Err(RuntimeError::new("fs.write_bytes: every byte must be between 0 and 255"));
+            return Err(RuntimeError::new(
+                "fs.write_bytes: every byte must be between 0 and 255",
+            ));
         }
         bytes.push(byte as u8);
     }
@@ -887,11 +903,7 @@ fn b_path_absolute(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_path_clean(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "path.clean")?;
     let path = path_buf(args, 0, "path.clean")?;
-    let cleaned = if path.is_absolute() {
-        lexical_clean(&path)
-    } else {
-        lexical_clean(&path)
-    };
+    let cleaned = lexical_clean(&path);
     Ok(Value::text(cleaned.to_string_lossy().into_owned()))
 }
 
@@ -957,7 +969,9 @@ fn b_time_sleep(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "time.sleep")?;
     let millis = int_arg(args, 0, "time.sleep")?;
     if millis < 0 {
-        return Err(RuntimeError::new("time.sleep: expected a non-negative duration"));
+        return Err(RuntimeError::new(
+            "time.sleep: expected a non-negative duration",
+        ));
     }
     std::thread::sleep(std::time::Duration::from_millis(millis as u64));
     Ok(Value::Nil)
@@ -1070,7 +1084,9 @@ fn b_rand_float(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             let min = number_arg(args, 0, "rand.float")?;
             let max = number_arg(args, 1, "rand.float")?;
             if max <= min {
-                return Err(RuntimeError::new("rand.float: maximum must be greater than minimum"));
+                return Err(RuntimeError::new(
+                    "rand.float: maximum must be greater than minimum",
+                ));
             }
             min + vm.random_f64() * (max - min)
         }
@@ -1083,7 +1099,9 @@ fn b_rand_int(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let min = int_arg(args, 0, "rand.int")?;
     let max = int_arg(args, 1, "rand.int")?;
     if max < min {
-        return Err(RuntimeError::new("rand.int: maximum must be greater than or equal to minimum"));
+        return Err(RuntimeError::new(
+            "rand.int: maximum must be greater than or equal to minimum",
+        ));
     }
     let span = (max as i128 - min as i128 + 1) as u128;
     let value = (vm.random_u64() as u128 % span) as i128 + min as i128;
@@ -1096,7 +1114,9 @@ fn b_rand_below(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "rand.below")?;
     let max = int_arg(args, 0, "rand.below")?;
     if max <= 0 {
-        return Err(RuntimeError::new("rand.below: maximum must be greater than zero"));
+        return Err(RuntimeError::new(
+            "rand.below: maximum must be greater than zero",
+        ));
     }
     Ok(Value::Int((vm.random_u64() % max as u64) as i64))
 }
@@ -1107,10 +1127,10 @@ fn b_rand_bool(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 }
 
 fn random_values(value: &Value, name: &str) -> VResult<Vec<Value>> {
-    let mut iterator = IterState::new(value)
-        .map_err(|error| RuntimeError::new(format!("{name}: {error}")))?;
+    let iterator =
+        IterState::new(value).map_err(|error| RuntimeError::new(format!("{name}: {error}")))?;
     let mut out = Vec::new();
-    while let Some(item) = iterator.next() {
+    for item in iterator {
         out.push(item);
     }
     Ok(out)
@@ -1120,7 +1140,9 @@ fn b_rand_choice(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "rand.choice")?;
     let values = random_values(&args[0], "rand.choice")?;
     if values.is_empty() {
-        return Err(RuntimeError::new("rand.choice: cannot choose from an empty collection"));
+        return Err(RuntimeError::new(
+            "rand.choice: cannot choose from an empty collection",
+        ));
     }
     let index = (vm.random_u64() % values.len() as u64) as usize;
     Ok(values[index].clone())
@@ -1163,8 +1185,10 @@ fn b_rand_seed(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_rand_token(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 0, 1, "rand.token")?;
     let bytes = optional_int(args, 0).unwrap_or(16);
-    if bytes < 0 || bytes > 256 {
-        return Err(RuntimeError::new("rand.token: length must be between 0 and 256 bytes"));
+    if !(0..=256).contains(&bytes) {
+        return Err(RuntimeError::new(
+            "rand.token: length must be between 0 and 256 bytes",
+        ));
     }
     let mut out = String::with_capacity(bytes as usize * 2);
     let mut remaining = bytes as usize;
@@ -1210,10 +1234,7 @@ fn proc_namespace() -> Value {
     ])
 }
 
-fn command_options(
-    opts: Option<&Value>,
-    command: &mut Command,
-) -> VResult<(Option<String>, bool)> {
+fn command_options(opts: Option<&Value>, command: &mut Command) -> VResult<(Option<String>, bool)> {
     let Some(Value::Map(map)) = opts else {
         return Ok((None, false));
     };

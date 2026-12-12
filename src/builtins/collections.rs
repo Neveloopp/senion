@@ -11,7 +11,7 @@ use crate::value::Value;
 use crate::vm::Vm;
 
 use super::helpers::{
-    arity, call_fn, call_indexed, function_arg, iter_values, map_arg, native, namespace,
+    arity, call_fn, call_indexed, function_arg, iter_values, map_arg, namespace, native,
     optional_int, text_arg,
 };
 use super::Globals;
@@ -137,9 +137,9 @@ pub fn install(env: &mut Globals) {
 }
 
 fn items_arg(args: &[Value], index: usize, name: &str) -> VResult<Vec<Value>> {
-    let value = args.get(index).ok_or_else(|| {
-        RuntimeError::new(format!("{name}: missing argument {}", index + 1))
-    })?;
+    let value = args
+        .get(index)
+        .ok_or_else(|| RuntimeError::new(format!("{name}: missing argument {}", index + 1)))?;
     iter_values(value).map_err(|error| RuntimeError::new(format!("{name}: {}", error.message)))
 }
 
@@ -234,7 +234,9 @@ fn b_reduce(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         let function = callback_arg(args, 1, "lists.reduce")?;
         let mut iter = items.into_iter();
         let first = iter.next().ok_or_else(|| {
-            RuntimeError::new("lists.reduce: cannot reduce an empty collection without an initial value")
+            RuntimeError::new(
+                "lists.reduce: cannot reduce an empty collection without an initial value",
+            )
         })?;
         (first, function, iter.collect::<Vec<_>>(), 1usize)
     } else {
@@ -443,7 +445,9 @@ fn b_sort_by(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     if descending {
         pairs.reverse();
     }
-    Ok(Value::list(pairs.into_iter().map(|(_, item)| item).collect()))
+    Ok(Value::list(
+        pairs.into_iter().map(|(_, item)| item).collect(),
+    ))
 }
 
 fn b_reverse(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -459,7 +463,8 @@ fn b_reverse(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_take(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "lists.take")?;
     let mut values = items_arg(args, 0, "lists.take")?;
-    let n = optional_int(args, 1).ok_or_else(|| RuntimeError::new("lists.take: expected an integer"))?;
+    let n = optional_int(args, 1)
+        .ok_or_else(|| RuntimeError::new("lists.take: expected an integer"))?;
     if n < 0 {
         return Err(RuntimeError::new("lists.take: count must be non-negative"));
     }
@@ -470,7 +475,8 @@ fn b_take(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_drop(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "lists.drop")?;
     let values = items_arg(args, 0, "lists.drop")?;
-    let n = optional_int(args, 1).ok_or_else(|| RuntimeError::new("lists.drop: expected an integer"))?;
+    let n = optional_int(args, 1)
+        .ok_or_else(|| RuntimeError::new("lists.drop: expected an integer"))?;
     if n < 0 {
         return Err(RuntimeError::new("lists.drop: count must be non-negative"));
     }
@@ -614,7 +620,9 @@ fn b_chunk(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let size = optional_int(args, 1)
         .ok_or_else(|| RuntimeError::new("lists.chunk: expected an integer size"))?;
     if size <= 0 {
-        return Err(RuntimeError::new("lists.chunk: size must be greater than zero"));
+        return Err(RuntimeError::new(
+            "lists.chunk: size must be greater than zero",
+        ));
     }
     let size = size as usize;
     Ok(Value::list(
@@ -679,7 +687,11 @@ fn b_push(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, usize::MAX, "lists.push")?;
     let list = match &args[0] {
         Value::List(items) => items.clone(),
-        _ => return Err(RuntimeError::new("lists.push: first argument must be a list")),
+        _ => {
+            return Err(RuntimeError::new(
+                "lists.push: first argument must be a list",
+            ))
+        }
     };
     list.borrow_mut().extend(args[1..].iter().cloned());
     Ok(args[0].clone())
@@ -689,7 +701,11 @@ fn b_pop(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 2, "lists.pop")?;
     let list = match &args[0] {
         Value::List(items) => items.clone(),
-        _ => return Err(RuntimeError::new("lists.pop: first argument must be a list")),
+        _ => {
+            return Err(RuntimeError::new(
+                "lists.pop: first argument must be a list",
+            ))
+        }
     };
     let mut items = list.borrow_mut();
     if items.is_empty() {
@@ -731,7 +747,11 @@ fn b_unshift(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, usize::MAX, "lists.unshift")?;
     let list = match &args[0] {
         Value::List(items) => items.clone(),
-        _ => return Err(RuntimeError::new("lists.unshift: first argument must be a list")),
+        _ => {
+            return Err(RuntimeError::new(
+                "lists.unshift: first argument must be a list",
+            ))
+        }
     };
     let mut items = list.borrow_mut();
     for (offset, value) in args[1..].iter().cloned().enumerate() {

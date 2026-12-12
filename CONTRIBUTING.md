@@ -1,13 +1,13 @@
 # Guía de contribución
 
-Gracias por querer mejorar Senion. El proyecto es deliberadamente pequeño: un compilador, una VM, una biblioteca estándar y una CLI sin dependencias externas de Rust. Las contribuciones que mantengan esa filosofía son bienvenidas.
+Gracias por querer mejorar Senion. El proyecto es deliberadamente pequeño: un compilador, una VM, una biblioteca estándar y una CLI que se distribuyen como un solo binario. Las contribuciones que mantengan esa filosofía son bienvenidas.
 
 ## Antes de empezar
 
 - Lee [Arquitectura](docs/arquitectura.md) y [Pruebas](docs/pruebas.md).
 - Busca si ya existe un issue o una discusión relacionada.
 - Para cambios grandes, abre primero un issue con la propuesta y el enfoque.
-- No añadas crates sin una discusión previa. El núcleo debe seguir compilando solo con `std`.
+- Prefiere `std` antes que un crate. Si un crate es necesario (por ejemplo TLS con `rustls`), justifícalo en el cambio, fija la versión, actualiza `Cargo.lock` y añade `cargo audit` a la revisión.
 
 ## Entorno
 
@@ -26,7 +26,7 @@ Requisitos: Rust estable reciente. Opcionalmente `git` y `curl` para las pruebas
 ## Estilo de código
 
 - Rust estable, edición 2021.
-- Sin dependencias externas.
+- Sin dependencias en tiempo de ejecución; las de Rust quedan dentro del binario.
 - Código claro antes que microoptimizaciones.
 - Nombres descriptivos; evita abreviaturas innecesarias.
 - Los errores de runtime deben incluir el nombre de la función (`text.split: ...`).

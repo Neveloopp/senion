@@ -1,161 +1,207 @@
 #!/usr/bin/env sh
-# Senion installer.
+# Senion installer for Linux, macOS and Termux.
 #
-# Order of preference:
-#   1. SENION_BIN (explicit binary)
-#   2. bin/sen shipped next to this script
-#   3. release asset senion-<version>-<os>-<arch>.tar.gz
-#   4. cargo build --release from the current source tree
+#   curl -fsSL https://github.com/Neveloopp/senion/releases/latest/download/install.sh | sh
+#
+# It detects the platform, downloads the matching binary, verifies its
+# SHA-256 against SHA256SUMS, installs it in a writable directory that is
+# already in PATH (or in ~/.local/bin) and runs a smoke test.
 #
 # Environment:
-#   SENION_INSTALL    destination directory (default: $HOME/.local/bin)
-#   SENION_VERSION    release version (default: Cargo.toml or 1.0.0)
-#   SENION_BIN        explicit binary to install
-#   SENION_FORCE_BUILD=1  skip local/download and build with Cargo
-#   SENION_NO_BUILD=1     fail instead of building
-#   SENION_REPO       GitHub repository (default: Neveloopp/senion)
+#   SENION_VERSION       install a specific version instead of the latest
+#   SENION_INSTALL_DIR   destination directory
+#   SENION_REPO          GitHub repository (default: Neveloopp/senion)
+#   SENION_BIN           install this binary instead of downloading one
+#   SENION_FORCE_BUILD=1 compile from the current source tree with Cargo
 
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=${SENION_REPO:-Neveloopp/senion}
-DEST=${SENION_INSTALL:-${HOME:-.}/.local/bin}
+VERSION=${SENION_VERSION:-}
+BEGIN="# >>> senion >>>"
+END="# <<< senion <<<"
 
 info() { printf '%s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-detect_version() {
-    if [ -n "${SENION_VERSION:-}" ]; then
-        printf '%s' "$SENION_VERSION"
-        return
-    fi
-    if [ -f "$SCRIPT_DIR/Cargo.toml" ]; then
-        version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$SCRIPT_DIR/Cargo.toml" | head -n 1)
-        if [ -n "$version" ]; then
-            printf '%s' "$version"
-            return
-        fi
-    fi
-    printf '1.0.0'
-}
-
 detect_platform() {
-    os=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
-    case "$os" in
-        linux*) os=linux ;;
-        darwin*) os=macos ;;
-        mingw*|msys*|cygwin*) os=windows ;;
-        *) fail "unsupported operating system: $os" ;;
+    case "$REPO" in
+        *[!A-Za-z0-9._/-]*) fail "SENION_REPO must look like owner/repository" ;;
     esac
+    [ "${REPO#*/}" != "$REPO" ] || fail "SENION_REPO must look like owner/repository"
 
+    system=$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')
     arch=$(uname -m 2>/dev/null)
+    case "$system" in
+        linux*)
+            if [ -n "${TERMUX_VERSION:-}" ] || [ "$(uname -o 2>/dev/null || true)" = "Android" ]; then
+                OS=android
+            else
+                OS=linux
+            fi
+            ;;
+        darwin*) OS=macos ;;
+        mingw*|msys*|cygwin*)
+            fail "use install.ps1 in PowerShell on Windows"
+            ;;
+        *) fail "unsupported operating system: $system" ;;
+    esac
     case "$arch" in
-        x86_64|amd64) arch=x86_64 ;;
-        arm64|aarch64) arch=aarch64 ;;
+        x86_64|amd64) ARCH=x86_64 ;;
+        arm64|aarch64) ARCH=aarch64 ;;
         *) fail "unsupported architecture: $arch" ;;
     esac
-
-    printf '%s-%s' "$os" "$arch"
+    case "$OS-$ARCH" in
+        linux-x86_64|linux-aarch64|macos-x86_64|macos-aarch64|android-aarch64) ;;
+        *) fail "no prebuilt binary for $OS-$ARCH" ;;
+    esac
+    EXE=sen
+    ASSET="senion-$OS-$ARCH.tar.gz"
 }
 
-native_exe() {
-    case "$1" in
-        windows-*) printf 'sen.exe' ;;
-        *) printf 'sen' ;;
+path_has() {
+    case ":${PATH:-}:" in
+        *":$1:"*) return 0 ;;
+    esac
+    return 1
+}
+
+writable_dir() {
+    mkdir -p "$1" 2>/dev/null && [ -w "$1" ]
+}
+
+choose_dest() {
+    if [ -n "${SENION_INSTALL_DIR:-}" ]; then
+        DEST=$SENION_INSTALL_DIR
+        writable_dir "$DEST" || fail "cannot write to $DEST"
+        return
+    fi
+    for candidate in "${PREFIX:-}/bin" /usr/local/bin "${HOME:-}/.local/bin"; do
+        [ "$candidate" = "/bin" ] && continue
+        if path_has "$candidate" && writable_dir "$candidate"; then
+            DEST=$candidate
+            return
+        fi
+    done
+    [ -n "${HOME:-}" ] || fail "HOME is not set; use SENION_INSTALL_DIR"
+    DEST="$HOME/.local/bin"
+    writable_dir "$DEST" || fail "cannot write to $DEST"
+}
+
+profile_path() {
+    case "${SHELL:-}" in
+        *fish) printf '%s/.config/fish/config.fish' "$HOME" ;;
+        *zsh) printf '%s/.zshrc' "$HOME" ;;
+        *bash) printf '%s/.bashrc' "$HOME" ;;
+        *) printf '%s/.profile' "$HOME" ;;
     esac
 }
 
-works() {
-    [ -f "$1" ] && [ -x "$1" ] && "$1" version >/dev/null 2>&1
+add_to_profile() {
+    profile=$(profile_path)
+    mkdir -p "$(dirname "$profile")"
+    if [ -f "$profile" ]; then
+        sed -e "/^$BEGIN\$/,/^$END\$/d" "$profile" > "$profile.senion.tmp"
+        mv "$profile.senion.tmp" "$profile"
+    fi
+    {
+        printf '\n%s\n' "$BEGIN"
+        case "$profile" in
+            *fish) printf 'fish_add_path "%s"\n' "$DEST" ;;
+            *) printf 'export PATH="%s:$PATH"\n' "$DEST" ;;
+        esac
+        printf '%s\n' "$END"
+    } >> "$profile"
 }
 
-VERSION=$(detect_version)
-PLATFORM=$(detect_platform)
-EXE=$(native_exe "$PLATFORM")
-TMPDIR_SENION=""
-
-cleanup() {
-    if [ -n "$TMPDIR_SENION" ] && [ -d "$TMPDIR_SENION" ]; then
-        rm -rf "$TMPDIR_SENION"
+fetch() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 --connect-timeout 15 "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q "$1" -O "$2"
+    else
+        fail "curl or wget is required to download Senion"
     fi
 }
-trap cleanup EXIT INT TERM
+
+sha256_of() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$1" | sed 's/^.*= //'
+    else
+        fail "sha256sum, shasum or openssl is required to verify the download"
+    fi
+}
 
 download_binary() {
-    asset="senion-${VERSION}-${PLATFORM}.tar.gz"
-    url="https://github.com/${REPO}/releases/download/v${VERSION}/${asset}"
-    TMPDIR_SENION=$(mktemp -d 2>/dev/null || mktemp -d -t senion)
-    archive="$TMPDIR_SENION/$asset"
-
-    info "  download $url"
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL --retry 2 --connect-timeout 15 "$url" -o "$archive" || return 1
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q "$url" -O "$archive" || return 1
+    if [ -n "$VERSION" ]; then
+        base="https://github.com/$REPO/releases/download/v$VERSION"
     else
-        return 1
+        base="https://github.com/$REPO/releases/latest/download"
     fi
+    TMP=$(mktemp -d 2>/dev/null || mktemp -d -t senion)
+    trap 'rm -rf "$TMP"' EXIT INT TERM
 
-    tar -xzf "$archive" -C "$TMPDIR_SENION" 2>/dev/null || return 1
-    found=$(find "$TMPDIR_SENION" -type f \( -name 'sen' -o -name 'sen.exe' \) -print 2>/dev/null | head -n 1)
-    [ -n "$found" ] || return 1
-    printf '%s' "$found"
+    info "  downloading $base/$ASSET"
+    fetch "$base/$ASSET" "$TMP/$ASSET"
+    fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS"
+
+    expected=$(awk -v name="$ASSET" '$2 == name || $2 == "*" name { print $1; exit }' "$TMP/SHA256SUMS")
+    [ -n "$expected" ] || fail "SHA256SUMS has no entry for $ASSET"
+    actual=$(sha256_of "$TMP/$ASSET")
+    [ "$actual" = "$expected" ] || fail "SHA-256 mismatch for $ASSET"
+
+    mkdir -p "$TMP/unpack"
+    tar -xzf "$TMP/$ASSET" -C "$TMP/unpack" || fail "could not extract $ASSET"
+    found=$(find "$TMP/unpack" -type f -name "$EXE" | head -n 1)
+    [ -n "$found" ] || fail "$ASSET does not contain $EXE"
+    cp "$found" "$DEST/$EXE" || fail "could not install into $DEST"
 }
 
 build_binary() {
     command -v cargo >/dev/null 2>&1 || return 1
-    [ -f "$SCRIPT_DIR/Cargo.toml" ] || return 1
-    info "  build with cargo (release)"
-    (cd "$SCRIPT_DIR" && cargo build --release) || return 1
-    candidate="$SCRIPT_DIR/target/release/$EXE"
-    works "$candidate" || return 1
-    printf '%s' "$candidate"
+    [ -f ./Cargo.toml ] || return 1
+    info "  building with cargo (release)"
+    cargo build --release || return 1
+    cp "target/release/$EXE" "$DEST/$EXE"
 }
 
-BINARY=""
+main() {
+    detect_platform
+    choose_dest
+    info "Senion for $OS-$ARCH"
 
-if [ -n "${SENION_BIN:-}" ]; then
-    info "Using SENION_BIN=$SENION_BIN"
-    works "$SENION_BIN" || fail "$SENION_BIN is not an executable Senion binary for this platform"
-    BINARY=$SENION_BIN
-elif [ "${SENION_FORCE_BUILD:-0}" != "1" ] && works "$SCRIPT_DIR/bin/$EXE"; then
-    info "Using bundled binary bin/$EXE"
-    BINARY="$SCRIPT_DIR/bin/$EXE"
-elif [ "${SENION_FORCE_BUILD:-0}" != "1" ]; then
-    if downloaded=$(download_binary); then
-        works "$downloaded" || fail "the downloaded binary cannot run on this platform"
-        BINARY=$downloaded
-    fi
-fi
-
-if [ -z "$BINARY" ]; then
-    if [ "${SENION_NO_BUILD:-0}" = "1" ]; then
-        fail "no binary available and SENION_NO_BUILD=1"
-    fi
-    if built=$(build_binary); then
-        BINARY=$built
+    if [ -n "${SENION_BIN:-}" ]; then
+        cp "$SENION_BIN" "$DEST/$EXE" || fail "could not copy $SENION_BIN"
+    elif [ "${SENION_FORCE_BUILD:-0}" = "1" ]; then
+        build_binary || fail "cargo build failed"
     else
-        fail "no prebuilt binary found and Cargo is not available; install Rust or set SENION_BIN"
+        download_binary
     fi
-fi
+    chmod 755 "$DEST/$EXE" 2>/dev/null || true
 
-mkdir -p "$DEST" || fail "could not create $DEST"
-cp "$BINARY" "$DEST/$EXE" || fail "could not install into $DEST"
-chmod 755 "$DEST/$EXE" 2>/dev/null || true
+    NEED_PROFILE=0
+    if ! path_has "$DEST"; then
+        add_to_profile
+        NEED_PROFILE=1
+    fi
 
-info ""
-info "Installed sen $(detect_version) to $DEST/$EXE"
+    PATH="$DEST:$PATH"
+    export PATH
+    info ""
+    info "Installed $("$DEST/$EXE" version) in $DEST/$EXE"
+    "$DEST/$EXE" doctor || fail "the installed binary failed sen doctor"
+    hello=$("$DEST/$EXE" -e 'echo("hola")') || fail "the installed binary cannot run a program"
+    [ "$hello" = "hola" ] || fail "unexpected hello output: $hello"
 
-case ":${PATH:-}:" in
-    *":$DEST:"*) ;;
-    *)
-        info ""
-        info "Add this directory to PATH:"
-        info "  export PATH=\"$DEST:\$PATH\""
-        ;;
-esac
+    info ""
+    if [ "$NEED_PROFILE" = "1" ]; then
+        info "Abre una terminal nueva para actualizar PATH."
+    fi
+    info "Listo: usa sen run archivo.sen"
+}
 
-info ""
-info "Verify with:"
-info "  sen version"
-info "  sen doctor"
+main

@@ -2,15 +2,16 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
-## [1.0.0] — 2026-12-10
+## [1.0.0-beta.1] — 2026-12-11
 
-Primera versión estable del lenguaje y su implementación de referencia.
+Primera beta pública del lenguaje y su implementación de referencia. **No es una versión estable**: quedan pendientes el tipo `bytes`, los ciclos de cierres que escapan y los objetivos de rendimiento.
 
 ### Añadido
 
 - Lenguaje Senion con extensión `.sen`, sintaxis de bloques `when/otherwise/end`, funciones, cierres, patrones, mapas, listas, rangos y pipelines con `|>`.
-- Compilador y VM en Rust sin dependencias externas.
-- Bytecode `.senc` con magia `SENION01` y formato versión `1`.
+- Compilador y VM en Rust, con bytecode compilado y ejecutado únicamente en memoria.
+- Acceso opcional `?.campo` y `?.[clave]`; `??` tolera campos e índices ausentes.
+- Ejecución directa: `sen archivo.sen`, `sen run archivo.sen`, `sen -e '<código>'`, `sen -` y scripts con `#!/usr/bin/env sen`.
 - Lexer con interpolación de texto, cadenas multilínea, comentarios y separadores por salto de línea o `;`.
 - Cargador de módulos `use` con include-once, detección de ciclos, `sen_modules/` y `SENION_PATH`.
 - Biblioteca estándar integrada:
@@ -20,8 +21,9 @@ Primera versión estable del lenguaje y su implementación de referencia.
   - datos: JSON y CSV propios, utilidades de mapas;
   - sistema: matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y datos del SO;
   - red: cliente HTTP sobre `curl`, servidor HTTP con `std::net`, rutas y URLs.
-- CLI `sen` con `run`, `build`, `exec`, `check`, `test`, `repl`, `new`, `init`, `add`, `install`, `remove`, `list`, `search`, `doctor`, `version` y `help`.
-- Resolución automática de la entrada de proyecto (`senion.json` → `entry`, luego `main.sen`) para `run`, `build` y `check`.
+- Servidor HTTP con lectura de peticiones en hilos de trabajo y handler secuencial en la VM.
+- Opciones de servidor `read_timeout`, `max_connections` y `max_body`; respuestas `400`, `503` y `500` sin tumbar el proceso.
+- CLI `sen` con `run`, `-e`, `-`, `check`, `test`, `repl`, `new`, `init`, `add`, `install`, `remove`, `list`, `search`, `doctor`, `version` y `help`.
 - REPL con entradas multilínea y comandos `:help`, `:clear`, `:vars`, `:quit`.
 - Gestor de paquetes basado en GitHub:
   - topic `senion-package`;
@@ -31,25 +33,48 @@ Primera versión estable del lenguaje y su implementación de referencia.
 - Ejecutor de pruebas `sen test` con descubrimiento de `*.test.sen` y modo de prueba para `test()`.
 - Diagnósticos con archivo, línea, fragmento de código y traza de llamadas.
 - Ejemplos ejecutables: `hello`, `tour`, `data`, `api`, `telegram-bot`, `discord-bot`, `whatsapp-webhook` e `imports`.
-- Suite de pruebas del lenguaje (`tests/`) y pruebas unitarias de Rust (`cargo test`).
+- Suite de pruebas del lenguaje (`tests/`) y pruebas unitarias de Rust (`cargo test`), incluidas regresiones de los fallos F1, F2, F5 y F9.
+- `tools/check_docs.py` para comprobar que todos los bloques `senion` de la documentación compilan.
 - Documentación en español: lenguaje, biblioteca, instalación, CLI, paquetes, pruebas, arquitectura y despliegue.
 - Recursos de marca: icono, marca, wordmark, logotipo y banner social en SVG y PNG.
-- Instalador multiplataforma `install.sh`, Makefile, workflows de CI y release.
-- Distribución en zip con binario estático Linux x86_64, código, documentación y ejemplos.
+- Makefile y workflows de CI y release.
 
-### Notas
+### Cambiado
 
-- El servidor HTTP es single-threaded y no implementa TLS, HTTP/2, WebSockets ni multipart.
-- Los paquetes se instalan de forma directa; no hay resolución transitiva ni lockfile.
-- Los mapas ordenan sus claves lexicográficamente.
-- El proyecto fue creado con inteligencia artificial y se distribuye bajo MIT con atribución al repositorio original.
+- `sen` sin argumentos abre el REPL; `sen help` muestra la ayuda.
+- El único artefacto del programa es el código `.sen`. Se eliminaron `sen build`, `sen exec`, la extensión `.senc`, la cabecera `SENION01`, la serialización de bytecode y las menciones en la documentación.
+- La URL y las cabeceras de `http.*` ya no se pasan como argumentos de `curl`: van en un archivo de configuración privado (`0600`) mediante `--config`.
+- `http.get_json` y `http.post_json` incluyen estado HTTP, causa de red y un fragmento del cuerpo en sus errores.
+- El servidor HTTP ya no se bloquea con una conexión inactiva; los handlers siguen ejecutándose de uno en uno.
+- La versión del proyecto pasa a `1.0.0-beta.1`; no se publica como estable.
+- La documentación describe el acceso opcional, los límites de profundidad y las nuevas opciones del servidor.
+
+### Corregido
+
+- **F1:** `percent_decode` trabaja byte a byte y ya no entra en pánico con texto no ASCII. Las peticiones mal formadas reciben `400` y el servidor sigue atendiendo.
+- **F2:** el parser limita la anidación de expresiones a 64 niveles y JSON a 256; la CLI ejecuta la VM en un hilo con 64 MB de pila. Una entrada profunda produce un error normal en lugar de un desbordamiento de pila.
+- **F3:** una o varias conexiones mudas ya no bloquean al servidor; se leen en hilos con `read_timeout` y se aplican `max_connections` y `max_body`.
+- **F4 (parcial):** la VM libera los marcos cuyos cierres no escapan, incluido `f := x -> x` dentro de otra función. Los ciclos formados por cierres mutuamente recursivos que escapan siguen pendientes.
+- **F5:** los tokens de las URLs y cabeceras ya no aparecen en `ps` ni en `/proc/<pid>/cmdline`; el archivo de configuración de `curl` se crea con permisos `0600` y se borra al terminar.
+- **F7:** los errores de `get_json`/`post_json` ya no son un `unexpected end of JSON input` opaco.
+- **F8:** `examples/telegram-bot.sen` usa `{timeout: 45}` para que curl espere más que el long polling de 30 segundos.
+- **F9:** `m.zzz ?? "def"` y `m?.zzz` devuelven el valor por defecto en lugar de lanzar `field not found`.
+- **F12:** los 70 bloques `senion` de la documentación compilan; los fragmentos que dependen de archivos externos están marcados `no-check` y los esquemas usan bloques `text`.
+- **F13:** eliminado el `.senc`; ya no existe un formato compilado que pueda contener el código fuente.
+
+### Pendiente
+
+- **F4 completo:** cierres mutuamente recursivos que escapan y ciclos de datos.
+- **F6:** tipo `bytes`, respuesta binaria, descarga por streaming y `multipart/form-data`.
+- **F10/F11:** rendimiento, memoria, benchmarks en CI y binarios de release medidos.
+- Módulos nativos `sen_fetch`, `sen_ws` y `sen_crypto`; instalación universal con un comando.
 
 ## [Unreleased]
 
 Ideas para versiones futuras, sin compromiso:
 
-- caché de bytecode por proyecto;
-- límites configurables de cuerpo y tiempo en el servidor;
-- más utilidades de fecha y zona horaria;
-- pruebas de integración de paquetes;
-- mejoras de rendimiento del intérprete.
+- gestor de módulos con `export`, espacios de nombres y `use ... as`;
+- errores estructurados, `defer` y `finally`;
+- mapas con orden de inserción;
+- `sen fmt`, `sen lsp`, `sen doc` y `sen bench`;
+- `install.sh` e `install.ps1` con `sen upgrade` y `sen uninstall`.

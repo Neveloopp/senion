@@ -1,6 +1,6 @@
 # Documentación de Senion
 
-Bienvenido a la documentación de **Senion 1.0.0**, un lenguaje de scripting pequeño y orientado a pipelines para bots, APIs y automatización.
+Bienvenido a la documentación de **Senion 1.0.0-beta.1**, un lenguaje de scripting pequeño y orientado a pipelines para bots, APIs y automatización.
 
 Esta carpeta usa rutas del repositorio (`docs/...`, `src/...`, `examples/...`). Si descargaste el zip de distribución y lo descomprimiste, esas rutas están dentro de la carpeta `senion/`; no son rutas internas de un archivo comprimido. Puedes leer los documentos directamente en GitHub o en tu editor.
 
@@ -17,7 +17,7 @@ Esta carpeta usa rutas del repositorio (`docs/...`, `src/...`, `examples/...`). 
 | --- | --- |
 | [El lenguaje](lenguaje.md) | Guía completa del lenguaje y su semántica. |
 | [Biblioteca estándar](biblioteca.md) | Funciones globales, espacios de nombres, HTTP, web, JSON, CSV y sistema. |
-| [CLI](cli.md) | `run`, `build`, `exec`, `check`, `test`, `repl`, proyectos y paquetes. |
+| [CLI](cli.md) | `run`, `-e`, `-`, `check`, `test`, `repl`, proyectos y paquetes. |
 | [Paquetes y GitHub](paquetes.md) | Publicar, instalar y resolver paquetes con `sen_modules/`. |
 | [Pruebas](pruebas.md) | `test()`, `assert`, descubrimiento y CI. |
 | [Arquitectura](arquitectura.md) | Lexer, parser, compilador, bytecode, VM y decisiones de diseño. |
@@ -40,11 +40,10 @@ arquitectura → pruebas → CONTRIBUTING.md
 
 ## Estado y compatibilidad
 
-- Versión del lenguaje: `1.0.0`.
+- Versión del lenguaje: `1.0.0-beta.1` (beta, no estable).
 - Extensión de código: `.sen`.
-- Bytecode: `.senc`, magia `SENION01`, formato `1`.
-- Binario: `sen`.
-- Dependencias de Rust: ninguna.
+- Artefactos: solo el texto `.sen`; sin `.senc`, cachés ni formatos binarios.
+- Binario: `sen`, sin dependencias en tiempo de ejecución.
 - Documentación principal: español. La CLI y los errores están en inglés.
 
 ## Origen y licencia

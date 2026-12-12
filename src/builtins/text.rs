@@ -4,9 +4,7 @@ use crate::diag::{RuntimeError, VResult};
 use crate::value::{IterState, Value};
 use crate::vm::Vm;
 
-use super::helpers::{
-    arity, int_arg, optional_int, optional_text, text_arg, native, namespace,
-};
+use super::helpers::{arity, int_arg, namespace, native, optional_int, optional_text, text_arg};
 use super::Globals;
 
 pub fn install(env: &mut Globals) {
@@ -84,10 +82,7 @@ fn b_split(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             .split_whitespace()
             .map(|part| Value::text(part.to_string()))
             .collect(),
-        Some(sep) if sep.is_empty() => text
-            .chars()
-            .map(|c| Value::text(c.to_string()))
-            .collect(),
+        Some(sep) if sep.is_empty() => text.chars().map(|c| Value::text(c.to_string())).collect(),
         Some(sep) => text
             .split(sep.as_str())
             .map(|part| Value::text(part.to_string()))
@@ -119,10 +114,10 @@ fn b_words(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_join(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 2, "text.join")?;
     let separator = optional_text(args, 1).unwrap_or_default();
-    let mut iterator = IterState::new(&args[0])
+    let iterator = IterState::new(&args[0])
         .map_err(|error| RuntimeError::new(format!("text.join: {error}")))?;
     let mut parts = Vec::new();
-    while let Some(value) = iterator.next() {
+    for value in iterator {
         parts.push(value.to_text());
     }
     Ok(Value::text(parts.join(&separator)))
@@ -213,7 +208,9 @@ fn b_replace(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let from = text_arg(args, 1, "text.replace")?;
     let to = text_arg(args, 2, "text.replace")?;
     if from.is_empty() {
-        return Err(RuntimeError::new("text.replace: the search text cannot be empty"));
+        return Err(RuntimeError::new(
+            "text.replace: the search text cannot be empty",
+        ));
     }
     Ok(Value::text(text.replace(from.as_str(), to.as_str())))
 }
@@ -300,7 +297,9 @@ fn b_text_count(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let text = text_arg(args, 0, "text.count")?;
     let needle = text_arg(args, 1, "text.count")?;
     if needle.is_empty() {
-        return Err(RuntimeError::new("text.count: the search text cannot be empty"));
+        return Err(RuntimeError::new(
+            "text.count: the search text cannot be empty",
+        ));
     }
     Ok(Value::Int(text.matches(needle.as_str()).count() as i64))
 }
@@ -347,9 +346,7 @@ fn b_chars(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "text.chars")?;
     let text = text_arg(args, 0, "text.chars")?;
     Ok(Value::list(
-        text.chars()
-            .map(|c| Value::text(c.to_string()))
-            .collect(),
+        text.chars().map(|c| Value::text(c.to_string())).collect(),
     ))
 }
 
@@ -455,7 +452,9 @@ fn b_ord(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     match (chars.next(), chars.next()) {
         (Some(c), None) => Ok(Value::Int(c as i64)),
         (None, None) => Err(RuntimeError::new("text.ord: expected one character")),
-        _ => Err(RuntimeError::new("text.ord: expected exactly one character")),
+        _ => Err(RuntimeError::new(
+            "text.ord: expected exactly one character",
+        )),
     }
 }
 

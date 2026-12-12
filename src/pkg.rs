@@ -136,8 +136,7 @@ impl Manifest {
         let Value::Map(map) = deps else {
             return Err("`dependencies` must be a JSON object".into());
         };
-        map.borrow_mut()
-            .insert(name.to_string(), Value::text(spec));
+        map.borrow_mut().insert(name.to_string(), Value::text(spec));
         Ok(())
     }
 
@@ -147,7 +146,6 @@ impl Manifest {
         };
         deps.borrow_mut().remove(name).is_some()
     }
-
 }
 
 /// Parse `owner/repo`, `owner/repo@tag`, `github:owner/repo`, or a GitHub URL.
@@ -167,7 +165,10 @@ pub fn parse_spec(input: &str) -> Result<PackageSpec, String> {
     } else if let Some(rest) = text.strip_prefix("http://github.com/") {
         text = rest;
     } else if text.contains("://") {
-        return Err("only GitHub repositories are supported (owner/repo or https://github.com/owner/repo)".into());
+        return Err(
+            "only GitHub repositories are supported (owner/repo or https://github.com/owner/repo)"
+                .into(),
+        );
     }
     let (repo_part, reference) = match text.rsplit_once('@') {
         Some((repo, reference)) if !reference.is_empty() => (repo, Some(reference.to_string())),
@@ -192,7 +193,7 @@ pub fn parse_spec(input: &str) -> Result<PackageSpec, String> {
         if reference.is_empty()
             || !reference
                 .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' ))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
         {
             return Err(format!("invalid version, branch, or tag `{reference}`"));
         }
@@ -282,7 +283,8 @@ fn install_one(project: &Path, package: &PackageSpec, force: bool) -> Result<(),
             println!(
                 "  ok  {} {} (already installed)",
                 package.name,
-                package.reference
+                package
+                    .reference
                     .as_deref()
                     .map(|r| format!("@{r}"))
                     .unwrap_or_default()
@@ -311,11 +313,7 @@ fn install_one(project: &Path, package: &PackageSpec, force: bool) -> Result<(),
             .unwrap_or_default()
     );
     let mut command = Command::new("git");
-    command
-        .arg("clone")
-        .arg("--depth")
-        .arg("1")
-        .arg("--quiet");
+    command.arg("clone").arg("--depth").arg("1").arg("--quiet");
     if let Some(reference) = &package.reference {
         command.arg("--branch").arg(reference);
     }
@@ -362,10 +360,7 @@ pub fn remove(project: &Path, name: &str) -> Result<(), String> {
 
 pub fn list(project: &Path) -> Result<(), String> {
     let Some(manifest) = Manifest::load(project)? else {
-        return Err(format!(
-            "no {MANIFEST} found in {}",
-            project.display()
-        ));
+        return Err(format!("no {MANIFEST} found in {}", project.display()));
     };
     let dependencies = manifest.dependencies();
     if dependencies.is_empty() {
@@ -458,7 +453,10 @@ pub fn default_project_name(project: &Path) -> String {
     project
         .canonicalize()
         .ok()
-        .and_then(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .and_then(|path| {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "senion-app".into())
 }
@@ -509,15 +507,13 @@ end)
     if !readme.exists() {
         std::fs::write(
             &readme,
-            format!(
-                "# {name}\n\nA Senion project.\n\n```bash\nsen run main.sen\nsen test\n```\n"
-            ),
+            format!("# {name}\n\nA Senion project.\n\n```bash\nsen run main.sen\nsen test\n```\n"),
         )
         .map_err(|error| format!("could not write {}: {error}", readme.display()))?;
     }
     let gitignore = project.join(".gitignore");
     if !gitignore.exists() {
-        std::fs::write(&gitignore, "sen_modules/\n*.senc\n")
+        std::fs::write(&gitignore, "sen_modules/\n")
             .map_err(|error| format!("could not write {}: {error}", gitignore.display()))?;
     }
     Ok(project.to_path_buf())

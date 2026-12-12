@@ -28,7 +28,7 @@ archivo .sen
 └─────────┘                                └─────────────┘
 ```
 
-En `sen build`, el último paso se sustituye por `bytecode::encode`; en `sen exec`, el binario se lee con `bytecode::decode` y se ejecuta directamente.
+El bytecode se produce y se ejecuta en memoria. `sen run` y `sen archivo.sen` no escriben archivos intermedios: el `ProgramImage` vive solo durante la ejecución.
 
 ## Módulos del repositorio
 
@@ -39,7 +39,7 @@ En `sen build`, el último paso se sustituye por `bytecode::encode`; en `sen exe
 | `src/ast.rs` | Tipos de programa, sentencias, expresiones, patrones y parámetros. |
 | `src/loader.rs` | Expande `use`, resuelve rutas, detecta ciclos e imports duplicados. |
 | `src/compiler.rs` | Comprueba nombres y compila el AST a instrucciones. |
-| `src/bytecode.rs` | Define `Op`, `FunctionProto`, `ProgramImage` y el formato `.senc`. |
+| `src/bytecode.rs` | Define `Op`, `FunctionProto` y `ProgramImage` en memoria. |
 | `src/vm.rs` | Ejecuta bytecode, gestiona entornos, cierres, iteradores y errores. |
 | `src/value.rs` | Valores, mapas ordenados, rangos, funciones y formateo. |
 | `src/diag.rs` | Posiciones, mapa de fuentes, diagnósticos y trazas. |
@@ -115,37 +115,18 @@ Decisiones destacadas:
 
 El compilador también valida nombres duplicados de funciones y variables en el mismo ámbito y produce errores antes de ejecutar.
 
-## Bytecode
+## Bytecode en memoria
 
-Un `.senc` es un archivo binario little-endian con esta estructura:
+El compilador produce un `ProgramImage` con el `SourceMap`, las funciones y el índice de la raíz. Ese objeto se pasa directamente a la VM y se libera al terminar; no se serializa ni se lee de disco.
 
-```
-"SENION01"                  magic (8 bytes)
-u32                         versión de formato (1)
-u32                         número de archivos fuente
-  str nombre                u32 longitud + UTF-8
-  str texto
-u32                         índice de la función raíz
-u32                         número de funciones
-  str nombre
-  u32 nº parámetros
-    str parámetro
-  u32 nº obligatorios
-  u8  variádico
-  pos posición
-  u32 nº instrucciones
-    pos posición
-    u8  opcode + operandos
-```
-
-`ProgramImage` contiene el `SourceMap`, las funciones y la raíz. El bytecode incluye el texto fuente para que los errores de runtime puedan mostrar la línea; esto facilita el diagnóstico a costa de tamaño. Si se quiere reducir, se puede compilar con fuentes vacías en el futuro.
+No existe una cabecera `SENION01`, una extensión `.senc` ni un decodificador. Tampoco hay caché: cada ejecución vuelve a lexear, parsear y compilar el texto `.sen`. El coste es parte del arranque (unos milisegundos en programas pequeños) y evita formatos binarios propios, archivos obsoletos y problemas de portabilidad.
 
 Instrucciones principales:
 
 | Grupo | Instrucciones |
 | --- | --- |
 | Pila y literales | `Lit`, `Pop`, `Dup`, `Get`, `Define`, `Set` |
-| Estructuras | `MakeList`, `MakeMap`, `MakeRange`, `Index`, `SetIndex`, `Field`, `SetField` |
+| Estructuras | `MakeList`, `MakeMap`, `MakeRange`, `Index`, `IndexOpt`, `SetIndex`, `Field`, `FieldOpt`, `SetField` |
 | Operadores | `Unary`, `Binary` (`Add`, `Sub`, `Mul`, `Div`, `FloorDiv`, `Mod`, `Pow`, comparaciones, `In`, rangos) |
 | Control | `Jump`, `JumpIfFalse`, `JumpIfNotNil` |
 | Funciones | `Call`, `Return`, `MakeClosure`, `HasArg` |
@@ -153,7 +134,7 @@ Instrucciones principales:
 | Patrones | `BindPat`, `TryPat`, `CheckType`, `HasKey`, `ListRest` |
 | Utilidades | `IndexConst`, `Len`, `ToText`, `Fail` |
 
-El decodificador valida magic, versión, conteos y rangos antes de ejecutar. Un `.senc` corrupto o de otra versión se rechaza con un error claro.
+`IndexOpt` y `FieldOpt` implementan `?.[clave]` y `?.campo`; el compilador también los emite para el lado izquierdo de `??`, de modo que un campo ausente se convierte en `nil`.
 
 ## Máquina virtual
 
@@ -162,7 +143,7 @@ La VM es una máquina de pila de un solo hilo.
 - **Pila de valores.** Cada función tiene su marco lógico; las instrucciones consumen y producen `Value`.
 - **Entornos.** `Env` es un mapa de nombres a valores con un puntero al entorno padre. Las funciones y cierres capturan el entorno léxico.
 - **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
-- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Los ciclos de `Rc` (por ejemplo, un mapa que se contiene a sí mismo) no se liberan; es una limitación aceptada por la simplicidad.
+- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Los ciclos puramente de datos (un mapa que se contiene a sí mismo) y los cierres mutuamente recursivos que escapan pueden seguir reteniendo memoria; es una limitación aceptada por la simplicidad.
 - **Llamadas.** `call_value` comprueba la aridad, crea el entorno, enlaza parámetros, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de unos 700 marcos para evitar desbordar la pila nativa.
 - **Iteradores.** `IterState` abstrae listas, texto, mapas y rangos; `for` usa `IterInit`/`IterNext`.
 - **Errores.** `RuntimeError` guarda mensaje y traza. La VM la enriquece con cada marco y la CLI la renderiza con `SourceMap`.
@@ -194,26 +175,32 @@ Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity`
 
 ### HTTP cliente
 
-`http.*` no implementa TLS ni HTTP/1.1. Construye argumentos para `curl`, escribe cuerpo y cabeceras en archivos temporales y devuelve un mapa normalizado:
+`http.*` no implementa TLS ni HTTP/1.1. Ejecuta `curl` y devuelve un mapa normalizado:
 
-```senion
+```text
 {status, ok, body, headers, error?}
 ```
 
-Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición.
+La URL y las cabeceras (que pueden contener tokens) van en un archivo de configuración privado con permisos `0600`, pasado con `--config`. No aparecen en `argv`, así que `ps` y `/proc/<pid>/cmdline` no los exponen. El cuerpo de la petición se envía por stdin y la respuesta se recoge en archivos temporales que se borran al terminar.
+
+Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición. `get_json` y `post_json` incluyen el estado HTTP, la causa de red y un fragmento del cuerpo en el error.
 
 ### Servidor web
 
-`web.serve` usa `std::net::TcpListener` y un bucle secuencial:
+`web.serve` usa `std::net::TcpListener`. El aceptador y los lectores de peticiones corren en hilos de trabajo; el handler se ejecuta en el hilo de la VM, de uno en uno:
 
-1. acepta una conexión;
-2. lee la petición (método, ruta, query, cabeceras, cuerpo);
-3. construye el mapa `req`;
-4. llama al handler;
-5. normaliza la respuesta (`texto`, `nil`, mapa estructurado o mapa JSON);
-6. escribe la respuesta y cierra.
+1. el aceptador recibe conexiones y aplica `max_connections`;
+2. un hilo lee la petición (método, ruta, query, cabeceras, cuerpo) con `read_timeout`;
+3. la petición se envía por un canal al hilo de la VM;
+4. se construye el mapa `req` y se llama al handler;
+5. se normaliza la respuesta (`texto`, `nil`, mapa estructurado o mapa JSON);
+6. se escribe la respuesta y se cierra.
 
-No hay hilos, TLS, HTTP/2, WebSockets ni multipart. Es suficiente para webhooks y APIs pequeñas detrás de un proxy inverso.
+Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). Las peticiones que superan el límite reciben `503`; los errores de lectura reciben `400`.
+
+El handler sigue siendo secuencial: una conexión inactiva ya no bloquea al servidor, pero dos handlers no se ejecutan a la vez. Cada petición y cada escritura están aisladas con `catch_unwind`, de modo que un pánico responde `500` y no tumba el proceso. No hay TLS, HTTP/2, WebSockets ni multipart; para producción se usa un proxy inverso.
+
+Los parsers aplican límites para que una entrada hostil no agote la pila: 64 niveles de anidación de expresiones, 256 en JSON y una pila de 64 MB para el hilo principal.
 
 ## Diagnósticos
 
@@ -240,10 +227,10 @@ La columna es aproximada: se calcula la indentación de la línea. No hay interv
 ## Rendimiento y recursos
 
 - Arranque dominado por la carga y compilación del programa; no hay JIT ni caché.
-- El bytecode evita reparsear en `sen exec`, pero sigue siendo interpretado.
+- El bytecode se compila en cada arranque; no hay JIT ni caché en disco.
 - Los valores pequeños se copian; listas y mapas se comparten por `Rc`.
 - El consumo de memoria depende del programa y de los ciclos de referencia.
-- El servidor atiende una petición a la vez; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
+- El servidor lee peticiones en paralelo, pero ejecuta los handlers de uno en uno; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
 
 ## Pruebas de la implementación
 

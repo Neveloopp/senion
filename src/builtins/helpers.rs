@@ -49,18 +49,15 @@ pub fn text_arg(args: &[Value], index: usize, name: &str) -> VResult<String> {
 }
 
 pub fn optional_text(args: &[Value], index: usize) -> Option<String> {
-    args.get(index).and_then(Value::as_text).map(|s| s.to_string())
+    args.get(index)
+        .and_then(Value::as_text)
+        .map(|s| s.to_string())
 }
 
 pub fn int_arg(args: &[Value], index: usize, name: &str) -> VResult<i64> {
-    args.get(index)
-        .and_then(Value::as_int)
-        .ok_or_else(|| {
-            RuntimeError::new(format!(
-                "{name}: argument {} must be an integer",
-                index + 1
-            ))
-        })
+    args.get(index).and_then(Value::as_int).ok_or_else(|| {
+        RuntimeError::new(format!("{name}: argument {} must be an integer", index + 1))
+    })
 }
 
 pub fn optional_int(args: &[Value], index: usize) -> Option<i64> {
@@ -68,21 +65,12 @@ pub fn optional_int(args: &[Value], index: usize) -> Option<i64> {
 }
 
 pub fn number_arg(args: &[Value], index: usize, name: &str) -> VResult<f64> {
-    args.get(index)
-        .and_then(Value::as_f64)
-        .ok_or_else(|| {
-            RuntimeError::new(format!(
-                "{name}: argument {} must be a number",
-                index + 1
-            ))
-        })
+    args.get(index).and_then(Value::as_f64).ok_or_else(|| {
+        RuntimeError::new(format!("{name}: argument {} must be a number", index + 1))
+    })
 }
 
-pub fn list_arg(
-    args: &[Value],
-    index: usize,
-    name: &str,
-) -> VResult<Rc<RefCell<Vec<Value>>>> {
+pub fn list_arg(args: &[Value], index: usize, name: &str) -> VResult<Rc<RefCell<Vec<Value>>>> {
     match args.get(index) {
         Some(Value::List(items)) => Ok(items.clone()),
         _ => Err(RuntimeError::new(format!(
@@ -117,10 +105,9 @@ pub fn function_arg(args: &[Value], index: usize, name: &str) -> VResult<Value> 
 }
 
 pub fn iter_values(value: &Value) -> VResult<Vec<Value>> {
-    let mut iterator =
-        IterState::new(value).map_err(|message| RuntimeError::new(message))?;
+    let iterator = IterState::new(value).map_err(RuntimeError::new)?;
     let mut values = Vec::new();
-    while let Some(value) = iterator.next() {
+    for value in iterator {
         values.push(value);
     }
     Ok(values)
@@ -132,12 +119,7 @@ pub fn call_fn(vm: &mut Vm, function: &Value, args: Vec<Value>) -> VResult<Value
 
 /// Call a callback with `(item)` or `(item, index)` depending on its declared
 /// arity. This makes `map(xs, (x, i) -> ...)` work without a separate API.
-pub fn call_indexed(
-    vm: &mut Vm,
-    function: &Value,
-    item: Value,
-    index: usize,
-) -> VResult<Value> {
+pub fn call_indexed(vm: &mut Vm, function: &Value, item: Value, index: usize) -> VResult<Value> {
     let wants_index = match function {
         Value::Closure(closure) => closure.proto.required >= 2,
         _ => false,

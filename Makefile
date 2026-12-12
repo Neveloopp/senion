@@ -17,18 +17,16 @@ build:
 release:
 	cargo build --release
 
-## static: compila un binario Linux estático en bin/sen
+## static: compila un binario Linux estático en target/
 static:
 	RUSTFLAGS='-C linker=rust-lld' cargo build --release --target $(MUSL_TARGET)
-	mkdir -p bin
-	cp target/$(MUSL_TARGET)/release/sen bin/sen
-	chmod +x bin/sen
-	@printf 'bin/sen: '; ls -lh bin/sen | awk '{print $$5}'
+	@printf 'target/%s/release/sen: ' "$(MUSL_TARGET)"; ls -lh target/$(MUSL_TARGET)/release/sen | awk '{print $$5}'
 
-## test: pruebas de Rust y del lenguaje
+## test: pruebas de Rust, del lenguaje y de la documentación
 test: release
 	cargo test
 	$(SEN) test tests
+	python3 tools/check_docs.py . $(SEN)
 
 ## check: comprobación estática del código y los ejemplos
 check: release
@@ -37,15 +35,13 @@ check: release
 ## examples: alias de check
 examples: check
 
-## dist: crea dist/senion-$(VERSION).zip con la distribución limpia
+## dist: crea dist/senion-$(VERSION).zip solo con el código fuente
 dist:
-	@test -f bin/sen || (echo "error: falta bin/sen; ejecuta 'make static' primero" >&2; exit 1)
 	rm -rf dist/stage
 	mkdir -p dist/stage/senion
-	cp README.md LICENSE NOTICE CONTRIBUTING.md CHANGELOG.md SECURITY.md Cargo.toml Cargo.lock install.sh Makefile .gitignore dist/stage/senion/
-	cp -R src tests examples docs assets bin dist/stage/senion/
+	cp README.md LICENSE NOTICE CONTRIBUTING.md CHANGELOG.md SECURITY.md Cargo.toml Cargo.lock install.sh install.ps1 Makefile .gitignore dist/stage/senion/
+	cp -R src tests tools examples docs assets dist/stage/senion/
 	cp -R .github dist/stage/senion/
-	find dist/stage/senion -name '*.senc' -delete
 	if command -v zip >/dev/null 2>&1; then \
 		(cd dist/stage && zip -qr ../senion-$(VERSION).zip senion); \
 	else \

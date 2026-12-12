@@ -76,7 +76,15 @@ pub enum ExprKind {
         obj: Box<Expr>,
         index: Box<Expr>,
     },
+    OptionalIndex {
+        obj: Box<Expr>,
+        index: Box<Expr>,
+    },
     Field {
+        obj: Box<Expr>,
+        name: String,
+    },
+    OptionalField {
         obj: Box<Expr>,
         name: String,
     },

@@ -7,15 +7,16 @@ sen help
 sen version
 ```
 
-Sin argumentos, `sen` imprime la ayuda y termina con código 0.
+Sin argumentos, `sen` abre el REPL. `sen help` imprime la ayuda y termina con código 0.
 
 ## Resumen
 
 | Comando | Alias | Descripción |
 | --- | --- | --- |
+| `sen archivo.sen [args...]` | | Atajo de `sen run`. |
 | `sen run [archivo\|dir] [args...]` | `r` | Ejecuta un programa o el proyecto actual. |
-| `sen build [archivo\|dir] [-o salida]` | `b` | Compila a bytecode `.senc`. |
-| `sen exec archivo.senc [args...]` | `x` | Ejecuta bytecode compilado. |
+| `sen -e '<código>' [args...]` | | Ejecuta código escrito en la línea de comandos. |
+| `sen - [args...]` | | Ejecuta código leído de la entrada estándar. |
 | `sen check [archivo\|dir\|-]` | `c` | Analiza y compila sin ejecutar. |
 | `sen test [ruta...]` | `t` | Ejecuta archivos `*.test.sen`. |
 | `sen repl` | | Sesión interactiva. |
@@ -27,12 +28,14 @@ Sin argumentos, `sen` imprime la ayuda y termina con código 0.
 | `sen list` | `deps` | Lista dependencias. |
 | `sen search <texto>` | | Busca paquetes en GitHub. |
 | `sen doctor` | | Diagnóstico de la instalación. |
-| `sen version` | `-v`, `--version` | Versión y formato de bytecode. |
+| `sen upgrade` | | Descarga e instala la última release. |
+| `sen uninstall` | | Elimina el binario y el bloque de `PATH`. |
+| `sen version` | `-v`, `--version` | Versión. |
 | `sen help` | `-h`, `--help` | Ayuda. |
 
 ## Resolución del punto de entrada
 
-`sen run`, `sen build` y `sen check` aceptan un archivo, un directorio o nada:
+`sen run`, `sen archivo.sen` y `sen check` aceptan un archivo, un directorio o nada:
 
 1. Si el argumento es un archivo, se usa tal cual.
 2. Si es un directorio, se busca su entrada de proyecto.
@@ -66,41 +69,30 @@ sen run app.sen -- --puerto 8080
 
 ```bash
 sen run examples/tour.sen
+sen examples/tour.sen          # mismo resultado
+sen run app.sen -- --puerto 8080
 ```
 
-## `sen build`
+Un script con `#!/usr/bin/env sen` y permiso de ejecución también funciona directamente:
 
 ```bash
-sen build main.sen
-sen build main.sen -o dist/app.senc
-sen build --output app.senc main.sen
-sen build .                     # usa el entry del proyecto
+chmod +x bot.sen
+./bot.sen
 ```
 
-- Opciones: `-o <ruta>` o `--output <ruta>`.
-- Sin `-o`, el destino es el archivo fuente con extensión `.senc`.
-- Solo acepta un archivo de entrada.
-- Imprime el número de instrucciones y el tamaño del bytecode.
-
-```
-built main.senc (412 instructions, 9834 bytes)
-```
-
-El bytecode incluye el programa compilado y los metadatos de diagnóstico. No incluye el código fuente; los mensajes de error en tiempo de ejecución muestran posiciones, no líneas fuente, salvo que se ejecute el `.sen`.
-
-## `sen exec`
+## `sen -e` y `sen -`
 
 ```bash
-sen exec main.senc
-sen exec dist/app.senc -- --verbose
+sen -e 'echo("hola")'
+sen -e 'echo(args()[0])' mundo
+printf 'echo("desde stdin")\n' | sen -
 ```
 
-Ejecuta un artefacto `.senc` sin compilar. Verifica la cabecera `SENION01` y la versión de formato; un archivo corrupto o de otra versión produce un error.
+`-e` compila y ejecuta el texto indicado; los argumentos posteriores quedan en `args()`. `sen -` lee todo stdin antes de compilar, así que puede recibir un programa completo con imports relativos al directorio actual.
 
-```bash
-sen build examples/hello.sen
-sen exec examples/hello.senc
-```
+## Ejecución sin artefactos
+
+Senion compila a bytecode **en memoria** y lo ejecuta. No existe `sen build`, no se escribe ningún `.senc` y no hay caché tipo `__pycache__`. El único archivo del programa es el código `.sen` en texto.
 
 ## `sen check`
 
@@ -164,7 +156,7 @@ sen repl
 Sesión interactiva que conserva variables y funciones entre fragmentos:
 
 ```
-Senion 1.0.0 REPL. :help for help, :quit to exit.
+Senion 1.0.0-beta.1 REPL. :help for help, :quit to exit.
 sen> x := 21
 sen> x * 2
 42
@@ -268,9 +260,17 @@ sen -v
 ```
 
 ```
-sen 1.0.0
-bytecode format 1
+sen 1.0.0-beta.1
 ```
+
+## `sen upgrade` y `sen uninstall`
+
+```bash
+sen upgrade
+sen uninstall
+```
+
+`sen upgrade` descarga el instalador del último release y lo ejecuta con el mismo comportamiento que la instalación inicial (verifica SHA-256 y actualiza el binario). `sen uninstall` elimina el ejecutable actual y el bloque `# >>> senion >>>` que el instalador añadió al perfil del shell. No borra proyectos ni `sen_modules/`.
 
 ## Códigos de salida
 
@@ -300,8 +300,6 @@ sen run
 sen check
 sen test
 sen add acme/telegram
-sen build main.sen -o bot.senc
-sen exec bot.senc
 ```
 
 ## Siguiente paso

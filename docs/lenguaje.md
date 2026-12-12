@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0. Los ejemplos se pueden ejecutar con `sen run archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.1. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -8,17 +8,17 @@ Senion busca tres cosas:
 
 1. **Leer como un guion.** Pocas construcciones, bloques claros y llamadas explícitas.
 2. **Trabajar con pipelines.** Los datos fluyen de izquierda a derecha.
-3. **Mantenerse pequeño.** El compilador, la VM y la biblioteca estándar no tienen dependencias externas de Rust.
+3. **Mantenerse pequeño.** El compilador, la VM y la biblioteca estándar se distribuyen en un solo binario; las dependencias de Rust quedan encapsuladas y no llegan al usuario.
 
 No hay clases, herencia, macros, hilos ni un runtime asíncrono. Hay funciones, cierres, listas, mapas, patrones, módulos y una biblioteca integrada.
 
 ## Archivos y programa
 
-- Código fuente: `.sen`
-- Bytecode: `.senc`
+- Código fuente: `.sen`, en texto. No hay bytecode en disco, cachés ni archivos generados.
 - El programa se ejecuta de arriba abajo.
 - Si existe una función `main()` sin parámetros, se llama automáticamente después de las sentencias de nivel superior.
 - Los argumentos de `sen run archivo.sen a b` están disponibles con `args()` y `os.args()`.
+- Un script con `#!/usr/bin/env sen` y permiso de ejecución se puede lanzar directamente.
 
 ```senion
 # Las sentencias de nivel superior se ejecutan primero.
@@ -128,7 +128,7 @@ De menor a mayor precedencia:
 | Operadores | Uso |
 | --- | --- |
 | `\|>` | Pipeline: inserta el valor a la izquierda como primer argumento. |
-| `??` | Coalescencia: usa la derecha solo si la izquierda es `nil`. |
+| `??` | Coalescencia: usa la derecha si la izquierda es `nil` o un campo/índice ausente. |
 | `or` | O lógico con cortocircuito; devuelve `bool`. |
 | `and` | Y lógico con cortocircuito; devuelve `bool`. |
 | `not` | Negación lógica. |
@@ -138,16 +138,31 @@ De menor a mayor precedencia:
 | `* / // %` | Multiplicación, división, división entera y módulo. |
 | unario `-`, `+` | Signo. |
 | `**` | Potencia, asociativa a la derecha. |
-| `f(...)`, `obj[...]`, `obj.campo` | Llamada, índice y campo. |
+| `f(...)`, `obj[...]`, `obj.campo`, `obj?.[...]`, `obj?.campo` | Llamada, índice, campo y acceso opcional. |
 
 Detalles importantes:
 
 - `and` y `or` **siempre devuelven un booleano**, no el operando. Usa `??` si quieres conservar valores.
-- `??` solo sustituye `nil`; no sustituye `false` ni `0`.
+- `??` sustituye `nil` y los campos o índices ausentes; no sustituye `false` ni `0`.
+- `?.` y `?.[]` devuelven `nil` si el objeto es `nil`, la clave no existe o el índice está fuera de rango. No ocultan errores de tipo: `1?.campo` sigue siendo un error.
 - `/` siempre produce `float`; `//` redondea hacia abajo y `%` sigue el signo del divisor: `-7 % 3 == 2`.
 - `+` concatena texto con texto, une listas y fusiona mapas. No convierte números a texto automáticamente.
 - `*` repite texto o listas cuando uno de los lados es un entero.
 - `in` comprueba subcadenas en texto, igualdad en listas, claves en mapas y pertenencia en rangos.
+
+### Acceso opcional
+
+```senion
+m := {usuario: {nombre: "Ana"}}
+
+echo(m?.usuario?.nombre)      # Ana
+echo(m?.usuario?.edad)        # nil
+echo(m?.inexistente ?? "—")   # —
+echo(m?.["usuario"]?.nombre)  # Ana
+echo(m.usuario.edad ?? 0)     # 0: ?? también tolera el campo ausente
+```
+
+El acceso normal sigue siendo estricto: `m.inexistente` lanza `field not found`, lo que ayuda a detectar errores. Usa `?.` cuando la ausencia sea parte del contrato, por ejemplo en respuestas de APIs.
 - La comparación entre `int` y `float` es numérica: `1 == 1.0` es verdadero.
 
 ```senion
@@ -445,6 +460,8 @@ echo(sumar_todo(10, 1, 2, 3)) # 16
 
 Las funciones son valores: se pueden pasar, devolver y guardar en listas o mapas. Los cierres capturan su entorno léxico. La profundidad de llamadas está limitada (alrededor de 700 marcos) para evitar desbordamientos de pila.
 
+El runtime libera el marco de una función cuando ninguno de sus cierres sigue siendo accesible. Un cierre que se guarda en su propio marco y además escapa (se devuelve o se guarda en una lista global) mantiene ese marco vivo mientras exista el cierre; los ciclos entre cierres mutuamente recursivos que escapan pueden retener memoria. En servicios de larga duración, define las funciones auxiliares en el nivel superior o fuera del handler.
+
 ## Pipelines
 
 `|>` inserta el valor de la izquierda como **primer argumento** de la llamada de la derecha:
@@ -496,7 +513,7 @@ end
 
 `use` inserta el contenido de otro archivo en tiempo de compilación:
 
-```senion
+```senion no-check
 use "./lib/saludos.sen"
 use "./lib/estadisticas.sen"
 
@@ -520,7 +537,7 @@ No hay `try/catch`. Para capturar un error, usa `attempt` con una función de ce
 
 ```senion
 resultado := attempt(fn()
-    return json.parse("{no es json}")
+    return json.parse("\{no es json\}")
 end)
 
 when resultado.ok then

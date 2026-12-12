@@ -83,7 +83,7 @@ export TELEGRAM_TOKEN="123:ABC..."
 sen run examples/telegram-bot.sen
 ```
 
-Usa `getUpdates` con long polling y responde a `/start` y a texto. Para producción considera un webhook y un proxy con TLS; consulta [Despliegue](../docs/despliegue.md).
+Usa `getUpdates` con long polling y responde a `/start` y a texto. La petición pasa `{timeout: 45}` a `http.get_json`: el límite de `curl` debe ser mayor que el `timeout=30` de Telegram para que la conexión no se corte antes de recibir la respuesta. Para producción considera un webhook y un proxy con TLS; consulta [Despliegue](../docs/despliegue.md).
 
 ### Discord
 
