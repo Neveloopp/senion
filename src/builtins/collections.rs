@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::diag::{RuntimeError, VResult};
-use crate::value::Value;
+use crate::value::{Map, Value};
 use crate::vm::Vm;
 
 use super::helpers::{
@@ -610,7 +610,7 @@ fn b_group_by(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         groups
             .into_iter()
             .map(|(key, values)| (key, Value::list(values)))
-            .collect(),
+            .collect::<Map>(),
     ))
 }
 

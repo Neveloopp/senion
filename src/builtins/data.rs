@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::diag::{RuntimeError, VResult};
-use crate::value::{IterState, Value};
+use crate::value::{IterState, Map, Value};
 use crate::vm::Vm;
 
 use super::helpers::{arity, namespace, native, optional_text, text_arg};
@@ -280,7 +280,7 @@ fn b_csv_encode_records(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let delimiter = delimiter(args, 1, "csv.encode_records")?;
     let records = IterState::new(&args[0])
         .map_err(|error| RuntimeError::new(format!("csv.encode_records: {error}")))?;
-    let mut rows: Vec<BTreeMap<String, Value>> = Vec::new();
+    let mut rows: Vec<Map> = Vec::new();
     let mut headers: BTreeSet<String> = BTreeSet::new();
     for record in records {
         let Value::Map(map) = record else {

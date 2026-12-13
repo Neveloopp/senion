@@ -9,6 +9,142 @@ use crate::diag::VResult;
 
 pub type EnvRef = Rc<RefCell<Env>>;
 
+/// Ordered string map used by Senion values.
+///
+/// Keys stay sorted, so iteration and JSON output match the old `BTreeMap`
+/// order. A single `Vec` keeps tiny maps (the common case) much smaller than a
+/// B-tree node, which matters for programs that create hundreds of thousands
+/// of maps.
+#[derive(Clone, Debug, Default)]
+pub struct Map {
+    entries: Vec<(String, Value)>,
+}
+
+impl Map {
+    pub fn new() -> Map {
+        Map {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn with_capacity(capacity: usize) -> Map {
+        Map {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn position(&self, key: &str) -> Result<usize, usize> {
+        self.entries
+            .binary_search_by(|(existing, _)| existing.as_str().cmp(key))
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.position(key).ok().map(|index| &self.entries[index].1)
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        self.position(key)
+            .ok()
+            .map(move |index| &mut self.entries[index].1)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.position(key).is_ok()
+    }
+
+    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
+        match self.position(&key) {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            Err(index) => {
+                self.entries.insert(index, (key, value));
+                None
+            }
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        self.position(key)
+            .ok()
+            .map(|index| self.entries.remove(index).1)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.entries.iter().map(|(key, _)| key)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.entries.iter().map(|(_, value)| value)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+        self.entries.iter_mut().map(|(_, value)| value)
+    }
+}
+
+impl From<BTreeMap<String, Value>> for Map {
+    fn from(map: BTreeMap<String, Value>) -> Map {
+        let mut out = Map::with_capacity(map.len());
+        out.entries.extend(map);
+        out
+    }
+}
+
+impl FromIterator<(String, Value)> for Map {
+    fn from_iter<T: IntoIterator<Item = (String, Value)>>(iter: T) -> Map {
+        let mut out = Map::new();
+        for (key, value) in iter {
+            out.insert(key, value);
+        }
+        out
+    }
+}
+
+impl Extend<(String, Value)> for Map {
+    fn extend<T: IntoIterator<Item = (String, Value)>>(&mut self, iter: T) {
+        for (key, value) in iter {
+            self.insert(key, value);
+        }
+    }
+}
+
+impl IntoIterator for Map {
+    type Item = (String, Value);
+    type IntoIter = std::vec::IntoIter<(String, Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Map {
+    type Item = (&'a String, &'a Value);
+    type IntoIter = std::vec::IntoIter<(&'a String, &'a Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries
+            .iter()
+            .map(|(key, value)| (key, value))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+}
+
 /// A lexical environment. Every call frame gets its own environment whose
 /// parent is the closure's captured environment. Blocks do not introduce new
 /// scopes (bindings are function-scoped), but loop iterations do.
@@ -77,7 +213,7 @@ pub enum Value {
     Float(f64),
     Text(Rc<str>),
     List(Rc<RefCell<Vec<Value>>>),
-    Map(Rc<RefCell<BTreeMap<String, Value>>>),
+    Map(Rc<RefCell<Map>>),
     Range(RangeValue),
     Closure(Rc<Closure>),
     Native(NativeFn),
@@ -243,12 +379,12 @@ impl Value {
         Value::List(Rc::new(RefCell::new(items)))
     }
 
-    pub fn map(map: BTreeMap<String, Value>) -> Value {
-        Value::Map(Rc::new(RefCell::new(map)))
+    pub fn map(map: impl Into<Map>) -> Value {
+        Value::Map(Rc::new(RefCell::new(map.into())))
     }
 
     pub fn map_from(pairs: impl IntoIterator<Item = (String, Value)>) -> Value {
-        Value::map(pairs.into_iter().collect())
+        Value::map(pairs.into_iter().collect::<Map>())
     }
 
     pub fn type_name(&self) -> &'static str {

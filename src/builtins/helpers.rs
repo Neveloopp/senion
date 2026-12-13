@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::diag::{RuntimeError, VResult};
-use crate::value::{IterState, NativeFn, Value};
+use crate::value::{IterState, Map, NativeFn, Value};
 use crate::vm::Vm;
 
 pub type Native = fn(&mut Vm, &[Value]) -> VResult<Value>;
@@ -80,11 +80,7 @@ pub fn list_arg(args: &[Value], index: usize, name: &str) -> VResult<Rc<RefCell<
     }
 }
 
-pub fn map_arg(
-    args: &[Value],
-    index: usize,
-    name: &str,
-) -> VResult<Rc<RefCell<BTreeMap<String, Value>>>> {
+pub fn map_arg(args: &[Value], index: usize, name: &str) -> VResult<Rc<RefCell<Map>>> {
     match args.get(index) {
         Some(Value::Map(map)) => Ok(map.clone()),
         _ => Err(RuntimeError::new(format!(

@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 use crate::bytecode::{BinCode, Const, FunctionProto, Op, Pat, ProgramImage, TypeTag, UnCode};
@@ -30,6 +30,11 @@ pub struct Vm {
     /// closing frame is still reachable from outside before breaking closure
     /// cycles.
     active_envs: Vec<EnvRef>,
+    /// Weak registry of every environment created by the VM. It lets the
+    /// collector find cycles that are no longer reachable from any root.
+    env_registry: Vec<Weak<RefCell<Env>>>,
+    /// Approximate amount of allocation work since the last cycle collection.
+    cycle_work: usize,
     rng_state: u64,
     pub started: Instant,
 }
@@ -48,6 +53,7 @@ impl Vm {
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(0x9e3779b97f4a7c15)
             ^ (std::process::id() as u64).wrapping_mul(0x2545F4914F6CDD1D);
+        let env_registry = vec![Rc::downgrade(&root)];
         let mut vm = Vm {
             root,
             sources: SourceMap::default(),
@@ -59,6 +65,8 @@ impl Vm {
             call_depth: 0,
             current_protos: Rc::new(Vec::new()),
             active_envs: Vec::new(),
+            env_registry,
+            cycle_work: 0,
             rng_state: if seed == 0 { 0x9e3779b97f4a7c15 } else { seed },
             started: Instant::now(),
         };
@@ -80,9 +88,16 @@ impl Vm {
             return Err(RuntimeError::new("call stack overflow"));
         }
         self.call_depth += 1;
+        let env_mark = self.active_envs.len();
         let result = self.exec(&proto, self.root.clone(), 0);
+        self.active_envs.truncate(env_mark);
         self.call_depth -= 1;
         self.current_protos = previous;
+        self.cycle_work = 0;
+        match &result {
+            Ok(value) => self.collect_env_cycles(std::slice::from_ref(value)),
+            Err(_) => self.collect_env_cycles(&[]),
+        }
         result
     }
 
@@ -159,6 +174,7 @@ impl Vm {
                 closure.proto.name
             )));
         }
+        self.note_cycle_work(1);
         let proto = &closure.proto;
         let argc = args.len();
         let fixed = proto.fixed_params();
@@ -180,6 +196,7 @@ impl Vm {
             )));
         }
         let env = Env::new(Some(closure.env.clone()));
+        self.register_env(&env);
         let mut args = args.into_iter();
         for (i, name) in proto.params.iter().enumerate().take(fixed.min(argc)) {
             if let Some(value) = args.next() {
@@ -199,6 +216,7 @@ impl Vm {
         let previous = self.current_protos.clone();
         self.current_protos = closure.protos.clone();
         self.call_depth += 1;
+        let env_mark = self.active_envs.len();
         self.active_envs.push(frame_env.clone());
         let result = match catch_unwind(AssertUnwindSafe(|| self.exec(proto, env, argc))) {
             Ok(result) => result,
@@ -207,7 +225,7 @@ impl Vm {
                 closure.proto.name
             ))),
         };
-        self.active_envs.pop();
+        self.active_envs.truncate(env_mark);
         self.call_depth -= 1;
         self.current_protos = previous;
         self.release_scope(&frame_env, result.as_ref().ok());
@@ -307,30 +325,162 @@ impl Vm {
     /// If a closure that captures the scope is still reachable from a root,
     /// the scope is kept intact; otherwise its bindings are cleared so the
     /// frame can be freed.
-    fn release_scope(&self, scope: &EnvRef, escaped: Option<&Value>) {
+    fn release_scope(&mut self, scope: &EnvRef, escaped: Option<&Value>) {
         if Rc::ptr_eq(scope, &self.root) || !scope.borrow().captured {
             return;
         }
+        if self.scope_is_reachable(scope, escaped) {
+            // The scope survives for now. Count the retained cycle so a later
+            // collection can reclaim it once the outside reference is gone.
+            self.cycle_work = self.cycle_work.saturating_add(4);
+            return;
+        }
+        let mut scope = scope.borrow_mut();
+        scope.vars.clear();
+        scope.parent = None;
+    }
+
+    fn scope_is_reachable(&self, scope: &EnvRef, escaped: Option<&Value>) -> bool {
         let mut visited = HashSet::new();
         for active in &self.active_envs {
             if Rc::ptr_eq(active, scope) {
                 continue;
             }
             if Self::env_holds_target(active, scope, &mut visited) {
-                return;
+                return true;
             }
         }
         if Self::env_holds_target(&self.root, scope, &mut visited) {
-            return;
+            return true;
         }
         if let Some(value) = escaped {
             if Self::value_holds_target(value, scope, &mut visited) {
-                return;
+                return true;
             }
         }
-        let mut scope = scope.borrow_mut();
-        scope.vars.clear();
-        scope.parent = None;
+        false
+    }
+
+    fn register_env(&mut self, env: &EnvRef) {
+        if self.env_registry.len() >= 8192 {
+            self.env_registry.retain(|weak| weak.strong_count() > 0);
+        }
+        self.env_registry.push(Rc::downgrade(env));
+    }
+
+    fn note_cycle_work(&mut self, units: usize) {
+        self.cycle_work = self.cycle_work.saturating_add(units);
+    }
+
+    /// Run the cycle collector after enough closure or frame work. `extra`
+    /// contains values that are live in the current stack but not yet stored
+    /// in any environment. Native calls that never touch a closure leave the
+    /// counter unchanged, so large data loops do not pay for a heap scan.
+    fn maybe_collect_cycles(&mut self, extra: &[Value]) {
+        if self.cycle_work < 512 {
+            return;
+        }
+        self.cycle_work = 0;
+        self.collect_env_cycles(extra);
+    }
+
+    /// Reclaim environments that are only kept alive by cycles of closures.
+    /// Marking starts at the global environment, the active frames and the
+    /// values supplied by the caller. Every unmarked registered environment is
+    /// cleared, which removes its outgoing references and lets `Rc` free the
+    /// whole cycle.
+    fn collect_env_cycles(&mut self, extra: &[Value]) {
+        let mut envs = HashSet::new();
+        let mut containers = HashSet::new();
+        Self::mark_env(&self.root, &mut envs, &mut containers);
+        for env in &self.active_envs {
+            Self::mark_env(env, &mut envs, &mut containers);
+        }
+        for value in extra {
+            Self::mark_value(value, &mut envs, &mut containers);
+        }
+
+        let mut registry = std::mem::take(&mut self.env_registry);
+        registry.retain(|weak| {
+            let Some(env) = weak.upgrade() else {
+                return false;
+            };
+            let ptr = Rc::as_ptr(&env) as *const () as usize;
+            if envs.contains(&ptr) {
+                return true;
+            }
+            let mut env = env.borrow_mut();
+            env.vars.clear();
+            env.parent = None;
+            false
+        });
+        self.env_registry = registry;
+    }
+
+    fn mark_env(env: &EnvRef, envs: &mut HashSet<usize>, containers: &mut HashSet<usize>) {
+        let ptr = Rc::as_ptr(env) as *const () as usize;
+        if !envs.insert(ptr) {
+            return;
+        }
+        let (values, parent) = {
+            let env = env.borrow();
+            (
+                env.vars.values().cloned().collect::<Vec<_>>(),
+                env.parent.clone(),
+            )
+        };
+        if let Some(parent) = parent {
+            Self::mark_env(&parent, envs, containers);
+        }
+        for value in &values {
+            Self::mark_value(value, envs, containers);
+        }
+    }
+
+    fn mark_value(value: &Value, envs: &mut HashSet<usize>, containers: &mut HashSet<usize>) {
+        match value {
+            Value::Closure(closure) => Self::mark_env(&closure.env, envs, containers),
+            Value::List(items) => {
+                let ptr = Rc::as_ptr(items) as *const () as usize;
+                if !containers.insert(ptr) {
+                    return;
+                }
+                let items = items.borrow().clone();
+                for item in &items {
+                    Self::mark_value(item, envs, containers);
+                }
+            }
+            Value::Map(map) => {
+                let ptr = Rc::as_ptr(map) as *const () as usize;
+                if !containers.insert(ptr) {
+                    return;
+                }
+                let values: Vec<Value> = map.borrow().values().cloned().collect();
+                for item in &values {
+                    Self::mark_value(item, envs, containers);
+                }
+            }
+            Value::Iter(iterator) => {
+                let ptr = Rc::as_ptr(iterator) as *const () as usize;
+                if !containers.insert(ptr) {
+                    return;
+                }
+                let values: Vec<Value> = {
+                    let iterator = iterator.borrow();
+                    match &*iterator {
+                        IterState::List { data, .. } => data.clone(),
+                        IterState::Map { entries, .. } => {
+                            entries.iter().map(|(_, value)| value.clone()).collect()
+                        }
+                        _ => Vec::new(),
+                    }
+                };
+                for item in &values {
+                    Self::mark_value(item, envs, containers);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn exec(
@@ -503,6 +653,7 @@ impl Vm {
                     let callee = pop!();
                     let result = vtry!(self.call_value(callee, args));
                     stack.push(result);
+                    self.maybe_collect_cycles(&stack);
                 }
                 Op::Return => {
                     return Ok(stack.pop().unwrap_or(Value::Nil));
@@ -517,6 +668,8 @@ impl Vm {
                         env: env.clone(),
                         protos: self.current_protos.clone(),
                     })));
+                    self.note_cycle_work(1);
+                    self.maybe_collect_cycles(&stack);
                 }
                 Op::IterInit => {
                     let value = pop!();
@@ -534,12 +687,23 @@ impl Vm {
                     }
                 }
                 Op::EnterScope => {
-                    env = Env::child(&env);
+                    let child = Env::child(&env);
+                    self.register_env(&child);
+                    self.active_envs.push(child.clone());
+                    env = child;
                 }
                 Op::ExitScope => {
                     let parent = env.borrow().parent.clone();
                     match parent {
                         Some(parent) => {
+                            if self
+                                .active_envs
+                                .last()
+                                .map(|active| Rc::ptr_eq(active, &env))
+                                .unwrap_or(false)
+                            {
+                                self.active_envs.pop();
+                            }
                             self.release_scope(&env, None);
                             env = parent;
                         }
@@ -1279,7 +1443,7 @@ mod tests {
 
     #[test]
     fn releases_temporary_self_capturing_closures() {
-        let vm = Vm::new();
+        let mut vm = Vm::new();
         let env = Env::new(Some(vm.root.clone()));
         env.borrow_mut().captured = true;
         Env::define(&env, "f", closure("f", &env));
@@ -1294,15 +1458,47 @@ mod tests {
 
     #[test]
     fn keeps_reachable_self_capturing_closures() {
-        let vm = Vm::new();
+        let mut vm = Vm::new();
         let env = Env::new(Some(vm.root.clone()));
         env.borrow_mut().captured = true;
+        vm.register_env(&env);
         Env::define(&env, "f", closure("f", &env));
         Env::define(&vm.root, "keep", Value::list(vec![closure("f", &env)]));
 
         vm.release_scope(&env, None);
+        vm.collect_env_cycles(&[]);
 
         assert_eq!(env.borrow().vars.len(), 1);
         assert!(env.borrow().parent.is_some());
+    }
+
+    #[test]
+    fn collects_unreachable_mutual_closure_cycles() {
+        let mut vm = Vm::new();
+        let env = Env::new(Some(vm.root.clone()));
+        env.borrow_mut().captured = true;
+        vm.register_env(&env);
+        let a = closure("a", &env);
+        let b = closure("b", &env);
+        Env::define(&env, "a", a.clone());
+        Env::define(&env, "b", b.clone());
+        Env::define(&vm.root, "keep", a.clone());
+
+        // While the root holds one closure, the whole cycle stays alive.
+        vm.collect_env_cycles(&[]);
+        assert_eq!(env.borrow().vars.len(), 2);
+
+        vm.root.borrow_mut().vars.remove("keep");
+        drop(a);
+        drop(b);
+        let weak = Rc::downgrade(&env);
+        drop(env);
+
+        // No root reaches the pair anymore: the collector must break it.
+        vm.collect_env_cycles(&[]);
+        assert!(
+            weak.upgrade().is_none(),
+            "mutual closure cycle was retained"
+        );
     }
 }

@@ -33,7 +33,7 @@ Primera beta pública del lenguaje y su implementación de referencia. **No es u
 - Ejecutor de pruebas `sen test` con descubrimiento de `*.test.sen` y modo de prueba para `test()`.
 - Diagnósticos con archivo, línea, fragmento de código y traza de llamadas.
 - Ejemplos ejecutables: `hello`, `tour`, `data`, `api`, `telegram-bot`, `discord-bot`, `whatsapp-webhook` e `imports`.
-- Suite de pruebas del lenguaje (`tests/`) y pruebas unitarias de Rust (`cargo test`), incluidas regresiones de los fallos F1, F2, F5 y F9.
+- Suite de pruebas del lenguaje (`tests/`) y pruebas unitarias de Rust (`cargo test`), incluidas regresiones de los fallos F1, F2, F4, F5 y F9.
 - `tools/check_docs.py` para comprobar que todos los bloques `senion` de la documentación compilan.
 - Documentación en español: lenguaje, biblioteca, instalación, CLI, paquetes, pruebas, arquitectura y despliegue.
 - Recursos de marca: icono, marca, wordmark, logotipo y banner social en SVG y PNG.
@@ -46,6 +46,7 @@ Primera beta pública del lenguaje y su implementación de referencia. **No es u
 - La URL y las cabeceras de `http.*` ya no se pasan como argumentos de `curl`: van en un archivo de configuración privado (`0600`) mediante `--config`.
 - `http.get_json` y `http.post_json` incluyen estado HTTP, causa de red y un fragmento del cuerpo en sus errores.
 - El servidor HTTP ya no se bloquea con una conexión inactiva; los handlers siguen ejecutándose de uno en uno.
+- Los mapas pasan de `BTreeMap` a un `Vec` ordenado con búsqueda binaria: conservan el orden lexicográfico y reducen el coste de los mapas pequeños. 200.000 mapas de una clave bajan de ~167 MB a ~46 MB de RSS en Linux x86_64.
 - La versión del proyecto pasa a `1.0.0-beta.1`; no se publica como estable.
 - La documentación describe el acceso opcional, los límites de profundidad y las nuevas opciones del servidor.
 
@@ -54,7 +55,7 @@ Primera beta pública del lenguaje y su implementación de referencia. **No es u
 - **F1:** `percent_decode` trabaja byte a byte y ya no entra en pánico con texto no ASCII. Las peticiones mal formadas reciben `400` y el servidor sigue atendiendo.
 - **F2:** el parser limita la anidación de expresiones a 64 niveles y JSON a 256; la CLI ejecuta la VM en un hilo con 64 MB de pila. Una entrada profunda produce un error normal en lugar de un desbordamiento de pila.
 - **F3:** una o varias conexiones mudas ya no bloquean al servidor; se leen en hilos con `read_timeout` y se aplican `max_connections` y `max_body`.
-- **F4 (parcial):** la VM libera los marcos cuyos cierres no escapan, incluido `f := x -> x` dentro de otra función. Los ciclos formados por cierres mutuamente recursivos que escapan siguen pendientes.
+- **F4:** la VM libera los marcos cuyos cierres no escapan y un colector de ciclos reclama los entornos retenidos por cierres mutuamente recursivos que escapan. Los ciclos formados solo por listas o mapas siguen siendo trabajo futuro.
 - **F5:** los tokens de las URLs y cabeceras ya no aparecen en `ps` ni en `/proc/<pid>/cmdline`; el archivo de configuración de `curl` se crea con permisos `0600` y se borra al terminar.
 - **F7:** los errores de `get_json`/`post_json` ya no son un `unexpected end of JSON input` opaco.
 - **F8:** `examples/telegram-bot.sen` usa `{timeout: 45}` para que curl espere más que el long polling de 30 segundos.
@@ -64,10 +65,10 @@ Primera beta pública del lenguaje y su implementación de referencia. **No es u
 
 ### Pendiente
 
-- **F4 completo:** cierres mutuamente recursivos que escapan y ciclos de datos.
+- Ciclos formados únicamente por listas o mapas, sin un entorno de cierre que los ancle.
 - **F6:** tipo `bytes`, respuesta binaria, descarga por streaming y `multipart/form-data`.
 - **F10/F11:** rendimiento, memoria, benchmarks en CI y binarios de release medidos.
-- Módulos nativos `sen_fetch`, `sen_ws` y `sen_crypto`; instalación universal con un comando.
+- Módulos nativos `sen_fetch`, `sen_ws` y `sen_crypto`.
 
 ## [Unreleased]
 

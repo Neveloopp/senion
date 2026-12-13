@@ -143,7 +143,7 @@ La VM es una máquina de pila de un solo hilo.
 - **Pila de valores.** Cada función tiene su marco lógico; las instrucciones consumen y producen `Value`.
 - **Entornos.** `Env` es un mapa de nombres a valores con un puntero al entorno padre. Las funciones y cierres capturan el entorno léxico.
 - **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
-- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Los ciclos puramente de datos (un mapa que se contiene a sí mismo) y los cierres mutuamente recursivos que escapan pueden seguir reteniendo memoria; es una limitación aceptada por la simplicidad.
+- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Además, un colector de ciclos mantiene un registro débil de entornos y, tras suficiente trabajo, marca los alcanzables desde las raíces y limpia los demás. Eso reclama los cierres mutuamente recursivos que escapan. Los ciclos formados únicamente por listas o mapas (por ejemplo, un mapa que se contiene a sí mismo) aún pueden retener memoria.
 - **Llamadas.** `call_value` comprueba la aridad, crea el entorno, enlaza parámetros, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de unos 700 marcos para evitar desbordar la pila nativa.
 - **Iteradores.** `IterState` abstrae listas, texto, mapas y rangos; `for` usa `IterInit`/`IterNext`.
 - **Errores.** `RuntimeError` guarda mensaje y traza. La VM la enriquece con cada marco y la CLI la renderiza con `SourceMap`.
@@ -153,7 +153,7 @@ La VM es una máquina de pila de un solo hilo.
 ### Valores y semántica
 
 - Los enteros son `i64` con comprobación de desbordamiento; los floats son `f64`.
-- Los mapas usan `BTreeMap<String, Value>`, de ahí el orden lexicográfico determinista.
+- Los mapas usan un `Vec` de pares ordenado por clave con búsqueda binaria. Mantiene el orden lexicográfico determinista y reduce mucho el coste por mapa pequeño frente a un árbol B.
 - Los rangos son perezosos y se materializan al iterarlos o indexarlos.
 - La igualdad entre `int` y `float` es numérica; la igualdad de listas y mapas es estructural.
 - La verdad solo es falsa para `false` y `nil`.
@@ -226,10 +226,10 @@ La columna es aproximada: se calcula la indentación de la línea. No hay interv
 
 ## Rendimiento y recursos
 
-- Arranque dominado por la carga y compilación del programa; no hay JIT ni caché.
 - El bytecode se compila en cada arranque; no hay JIT ni caché en disco.
 - Los valores pequeños se copian; listas y mapas se comparten por `Rc`.
-- El consumo de memoria depende del programa y de los ciclos de referencia.
+- El colector de entornos se activa cada 512 unidades de trabajo, no en cada instrucción.
+- Los ciclos de datos sin entornos siguen dependiendo del conteo de referencias.
 - El servidor lee peticiones en paralelo, pero ejecuta los handlers de uno en uno; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
 
 ## Pruebas de la implementación

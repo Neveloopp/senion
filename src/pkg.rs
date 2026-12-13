@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::json;
-use crate::value::Value;
+use crate::value::{Map, Value};
 
 pub const MANIFEST: &str = "senion.json";
 pub const MODULES: &str = "sen_modules";
@@ -18,7 +18,7 @@ pub const MODULES: &str = "sen_modules";
 #[derive(Clone)]
 pub struct Manifest {
     pub path: PathBuf,
-    pub raw: BTreeMap<String, Value>,
+    pub raw: Map,
 }
 
 #[derive(Clone, Debug)]
@@ -58,7 +58,7 @@ impl Manifest {
     pub fn create(dir: &Path, name: &str) -> Result<Manifest, String> {
         std::fs::create_dir_all(dir)
             .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
-        let mut raw = BTreeMap::new();
+        let mut raw = Map::new();
         raw.insert("name".into(), Value::text(name));
         raw.insert("version".into(), Value::text("1.0.0"));
         raw.insert("description".into(), Value::text(""));
@@ -129,11 +129,11 @@ impl Manifest {
     }
 
     pub fn set_dependency(&mut self, name: &str, spec: &str) -> Result<(), String> {
-        let deps = self
-            .raw
-            .entry("dependencies".into())
-            .or_insert_with(|| Value::map(BTreeMap::new()));
-        let Value::Map(map) = deps else {
+        if !self.raw.contains_key("dependencies") {
+            self.raw
+                .insert("dependencies".into(), Value::map(Map::new()));
+        }
+        let Some(Value::Map(map)) = self.raw.get("dependencies") else {
             return Err("`dependencies` must be a JSON object".into());
         };
         map.borrow_mut().insert(name.to_string(), Value::text(spec));

@@ -145,3 +145,33 @@ test("attempt captura errores", fn()
     assert(bien.ok == true)
     assert(bien.value == 42)
 end)
+
+test("cierres mutuamente recursivos", fn()
+    fn make_pair()
+        a := fn(n)
+            when n <= 0 then
+                return "a"
+            end
+            return b(n - 1)
+        end
+        b := fn(n)
+            when n <= 0 then
+                return "b"
+            end
+            return a(n - 1)
+        end
+        return a
+    end
+
+    f := make_pair()
+    assert(f(0) == "a")
+    assert(f(9) == "b")
+    assert(f(10) == "a")
+
+    i := 0
+    while i < 1000 do
+        f = make_pair()
+        i += 1
+    end
+    assert(f(10) == "a")
+end)

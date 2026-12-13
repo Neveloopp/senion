@@ -18,6 +18,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use crate::diag::{RuntimeError, VResult};
+use crate::value::Map;
 use crate::value::{quote_text, Value};
 use crate::vm::Vm;
 
@@ -109,7 +110,7 @@ fn int_arg(args: &[Value], index: usize, name: &str) -> VResult<i64> {
     })
 }
 
-fn options(args: &[Value], index: usize) -> Option<Rc<RefCell<BTreeMap<String, Value>>>> {
+fn options(args: &[Value], index: usize) -> Option<Rc<RefCell<Map>>> {
     match args.get(index) {
         Some(Value::Map(map)) => Some(map.clone()),
         _ => None,
@@ -177,7 +178,7 @@ pub fn percent_decode(input: &str, plus_space: bool) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub fn encode_query(pairs: &BTreeMap<String, Value>) -> String {
+pub fn encode_query(pairs: &Map) -> String {
     pairs
         .iter()
         .map(|(key, value)| {
@@ -191,8 +192,8 @@ pub fn encode_query(pairs: &BTreeMap<String, Value>) -> String {
         .join("&")
 }
 
-pub fn parse_query_string(query: &str) -> BTreeMap<String, Value> {
-    let mut map = BTreeMap::new();
+pub fn parse_query_string(query: &str) -> Map {
+    let mut map = Map::new();
     for pair in query.split('&') {
         if pair.is_empty() {
             continue;
@@ -314,14 +315,14 @@ fn http_post_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let mut opts = options(args, 2)
         .map(|m| m.borrow().clone())
         .unwrap_or_default();
-    let headers = opts
-        .entry("headers".into())
-        .or_insert_with(|| Value::map(BTreeMap::new()));
-    if let Value::Map(headers) = headers {
-        headers
-            .borrow_mut()
-            .entry("content-type".into())
-            .or_insert_with(|| Value::text("application/json"));
+    if !opts.contains_key("headers") {
+        opts.insert("headers".into(), Value::map(Map::new()));
+    }
+    if let Some(Value::Map(headers)) = opts.get("headers") {
+        let mut headers = headers.borrow_mut();
+        if !headers.contains_key("content-type") {
+            headers.insert("content-type".into(), Value::text("application/json"));
+        }
     }
     let response = request_impl(
         vm,
@@ -368,7 +369,7 @@ fn request_impl(
     vm: &mut Vm,
     method: &str,
     url: &str,
-    opts: Option<Rc<RefCell<BTreeMap<String, Value>>>>,
+    opts: Option<Rc<RefCell<Map>>>,
     override_body: Option<String>,
 ) -> VResult<Value> {
     let opts_map = opts
@@ -395,7 +396,7 @@ fn request_impl(
     let body = override_body.or_else(|| opts_map.get("body").map(|v| v.to_text()));
     let headers = match opts_map.get("headers") {
         Some(Value::Map(map)) => map.clone(),
-        _ => Rc::new(RefCell::new(BTreeMap::new())),
+        _ => Rc::new(RefCell::new(Map::new())),
     };
 
     let token = vm.random_u64();
@@ -653,7 +654,7 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
                     .headers
                     .iter()
                     .map(|(key, value)| (key.clone(), Value::text(value.clone())))
-                    .collect(),
+                    .collect::<Map>(),
             ),
         );
         request_map.insert("body".into(), Value::text(request.body.clone()));
