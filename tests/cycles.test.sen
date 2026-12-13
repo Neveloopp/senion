@@ -1,0 +1,52 @@
+test("ciclos: cierre que escapa por un contenedor del llamante", fn()
+    fn registrar(contenedor)
+        x := 42
+        f := fn()
+            return x
+        end
+        push(contenedor, f)
+    end
+
+    contenedor := []
+    registrar(contenedor)
+    assert(contenedor[0]() == 42)
+end)
+
+test("ciclos: pares de cierres mutuos transitorios", fn()
+    fn make_pair()
+        a := fn(n)
+            when n <= 0 then
+                return "a"
+            end
+            return b(n - 1)
+        end
+        b := fn(n)
+            when n <= 0 then
+                return "b"
+            end
+            return a(n - 1)
+        end
+        return a
+    end
+
+    i := 0
+    while i < 50000 do
+        f := make_pair()
+        i += 1
+    end
+    g := make_pair()
+    assert(g(10) == "a")
+end)
+
+test("ciclos: cierre guardado en un mapa devuelto", fn()
+    fn construir()
+        n := 7
+        recuerda := fn()
+            return n
+        end
+        return {valor: recuerda}
+    end
+
+    m := construir()
+    assert(m.valor() == 7)
+end)

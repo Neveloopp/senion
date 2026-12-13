@@ -508,7 +508,13 @@ Cliente HTTP/1.1 sin procesos externos: abre el socket, negocia TLS con `rustls`
 | `fetch.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
 | `fetch.post_json(url, valor, opciones?)` | POST JSON y parsea la respuesta. |
 
-Opciones: `{headers: {}, query: {}, timeout: segundos}`. `timeout` (30 s por defecto) limita la conexión y cada lectura o escritura. Se siguen hasta 5 redirecciones; `303` y `302/301` sobre `POST` cambian a `GET`. El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`.
+Opciones: `{headers: {}, query: {}, timeout: segundos, proxy: "http://host:puerto"}`.
+
+- `timeout` (30 s por defecto) es un **plazo total**: cubre la conexión, la lectura, la escritura y todas las redirecciones. Al agotarse, devuelve `{status: 0, ok: false, error: "request deadline exceeded"}`.
+- Se siguen hasta 5 redirecciones; `303` y `302/301` sobre `POST` cambian a `GET`. **Las credenciales** (`authorization`, `cookie`, `proxy-authorization`) **se eliminan al cambiar de origen**.
+- Los nombres y valores de cabecera se validan: un nombre vacío, con espacios, `:` o controles, o un valor con CR/LF, produce un error antes de abrir el socket.
+- `proxy` acepta `http://host:puerto`; `nil` o `""` lo desactivan. Sin esa opción se usan `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (y `NO_PROXY`) del entorno. Para `http` se envía la petición en forma absoluta; para `https` se abre un túnel `CONNECT`. Solo se admiten proxies `http://`.
+- El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`.
 
 ```senion
 respuesta := fetch.get("https://api.github.com/zen", {

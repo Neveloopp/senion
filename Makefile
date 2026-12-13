@@ -28,6 +28,7 @@ test: release
 	$(SEN) test tests
 	python3 tools/check_docs.py . $(SEN)
 	python3 tools/test_http.py $(SEN)
+	python3 tools/test_fetch.py $(SEN)
 	python3 tools/test_ws.py $(SEN)
 	python3 tools/test_install.py $(SEN)
 

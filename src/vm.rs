@@ -33,6 +33,14 @@ pub struct Vm {
     /// cycles that are no longer reachable from any root. Frames that never
     /// capture a closure cannot form a cycle and are not registered.
     env_registry: Vec<Weak<RefCell<Env>>>,
+    /// Arguments of the active closure-bearing frames. A scope can only escape
+    /// through the frame's result, a global, a caller argument container or a
+    /// native side effect, so pinning the arguments closes the only hole the
+    /// operand stacks would otherwise leave in the root set.
+    pinned: Vec<Value>,
+    /// When false, cycle collection is disabled (used for measuring and as an
+    /// escape hatch). Transient closure cycles then leak until exit.
+    cycle_collector: bool,
     /// Reusable argument and operand-stack buffers. Recursive calls would
     /// otherwise allocate a `Vec` for every frame and every argument list.
     stack_pool: Vec<Vec<Value>>,
@@ -59,6 +67,7 @@ impl Vm {
             .unwrap_or(0x9e3779b97f4a7c15)
             ^ (std::process::id() as u64).wrapping_mul(0x2545F4914F6CDD1D);
         let env_registry = vec![Rc::downgrade(&root)];
+        let cycle_collector = std::env::var_os("SENION_NO_CYCLE_COLLECT").is_none();
         let mut vm = Vm {
             root,
             sources: SourceMap::default(),
@@ -71,6 +80,8 @@ impl Vm {
             current_protos: Rc::new(Vec::new()),
             active_envs: Vec::new(),
             env_registry,
+            pinned: Vec::new(),
+            cycle_collector,
             stack_pool: Vec::new(),
             env_pool: Vec::new(),
             cycle_work: 0,
@@ -294,6 +305,16 @@ impl Vm {
         if previous.is_some() {
             self.current_protos = closure.protos.clone();
         }
+        // Pin the arguments of closure-bearing frames: a closure created here
+        // can escape into an argument container, and those containers live on
+        // the caller operand stacks, which are not part of the mark roots.
+        let pin_mark = if proto.has_closures {
+            let mark = self.pinned.len();
+            self.pinned.extend_from_slice(args);
+            mark
+        } else {
+            usize::MAX
+        };
         self.call_depth += 1;
         let env_mark = self.active_envs.len();
         if let Some(frame_env) = &frame_env {
@@ -313,6 +334,9 @@ impl Vm {
                 self.finish_env(frame_env, result.as_ref().ok());
             }
             None => self.finish_fresh_env(env),
+        }
+        if pin_mark != usize::MAX {
+            self.pinned.truncate(pin_mark);
         }
         result
     }
@@ -426,6 +450,9 @@ impl Vm {
     /// the scope is kept intact; otherwise its bindings are cleared so the
     /// frame can be freed.
     fn release_scope(&mut self, scope: &EnvRef, escaped: Option<&Value>) {
+        if !self.cycle_collector {
+            return;
+        }
         if Rc::ptr_eq(scope, &self.root) || !scope.borrow().captured {
             return;
         }
@@ -442,6 +469,11 @@ impl Vm {
 
     fn scope_is_reachable(&self, scope: &EnvRef, escaped: Option<&Value>) -> bool {
         let mut visited = HashSet::new();
+        for value in &self.pinned {
+            if Self::value_holds_target(value, scope, &mut visited) {
+                return true;
+            }
+        }
         for active in &self.active_envs {
             if Rc::ptr_eq(active, scope) {
                 continue;
@@ -477,7 +509,7 @@ impl Vm {
     /// in any environment. Native calls that never touch a closure leave the
     /// counter unchanged, so large data loops do not pay for a heap scan.
     fn maybe_collect_cycles(&mut self, extra: &[Value]) {
-        if self.cycle_work < 512 {
+        if !self.cycle_collector || self.cycle_work < 512 {
             return;
         }
         self.cycle_work = 0;
@@ -490,11 +522,17 @@ impl Vm {
     /// cleared, which removes its outgoing references and lets `Rc` free the
     /// whole cycle.
     fn collect_env_cycles(&mut self, extra: &[Value]) {
+        if !self.cycle_collector {
+            return;
+        }
         let mut envs = HashSet::new();
         let mut containers = HashSet::new();
         Self::mark_env(&self.root, &mut envs, &mut containers);
         for env in &self.active_envs {
             Self::mark_env(env, &mut envs, &mut containers);
+        }
+        for value in &self.pinned {
+            Self::mark_value(value, &mut envs, &mut containers);
         }
         for value in extra {
             Self::mark_value(value, &mut envs, &mut containers);
@@ -639,12 +677,12 @@ impl Vm {
             match &instr.op {
                 Op::Lit(constant) => stack.push(const_to_value(constant)),
                 Op::Get(name) => {
-                    let value = vtry!(Env::get_cached(&env, name, &instr.cache)
+                    let value = vtry!(Env::get_cached2(&env, name, &instr.cache, &instr.cache2)
                         .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
                     stack.push(value);
                 }
                 Op::GetBinaryConst(name, op, constant) => {
-                    let left = vtry!(Env::get_cached(&env, name, &instr.cache)
+                    let left = vtry!(Env::get_cached2(&env, name, &instr.cache, &instr.cache2)
                         .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
                     let result = match compare_const(*op, &left, constant) {
                         Some(ordering) => Value::Bool(ordering),
@@ -661,13 +699,13 @@ impl Vm {
                     stack.push(result);
                 }
                 Op::SetBinaryConst(name, op, constant) => {
-                    let left = vtry!(Env::get_cached(&env, name, &instr.cache)
+                    let left = vtry!(Env::get_cached2(&env, name, &instr.cache, &instr.cache2)
                         .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
                     let value = match compare_const(*op, &left, constant) {
                         Some(ordering) => Value::Bool(ordering),
                         None => vtry!(self.binary_value(*op, left, const_to_value(constant))),
                     };
-                    if !Env::set_cached(&env, name, value, &instr.cache) {
+                    if !Env::set_cached2(&env, name, value, &instr.cache, &instr.cache2) {
                         fail!(format!(
                             "cannot assign to `{name}` because it is not defined; use `:=` to define it"
                         ));
@@ -679,7 +717,7 @@ impl Vm {
                 }
                 Op::Set(name) => {
                     let value = pop!();
-                    if !Env::set_cached(&env, name, value, &instr.cache) {
+                    if !Env::set_cached2(&env, name, value, &instr.cache, &instr.cache2) {
                         fail!(format!(
                             "cannot assign to `{name}` because it is not defined; use `:=` to define it"
                         ));
@@ -827,7 +865,7 @@ impl Vm {
                     return Ok(const_to_value(constant));
                 }
                 Op::ReturnName(name) => {
-                    let value = vtry!(Env::get_cached(&env, name, &instr.cache)
+                    let value = vtry!(Env::get_cached2(&env, name, &instr.cache, &instr.cache2)
                         .ok_or_else(|| RuntimeError::new(format!("undefined name `{name}`"))));
                     return Ok(value);
                 }

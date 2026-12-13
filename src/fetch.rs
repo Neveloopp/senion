@@ -7,7 +7,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use url::Url;
 
@@ -206,10 +206,51 @@ fn json_body(response: Value, function: &str) -> VResult<Value> {
     })
 }
 
+enum ProxySetting {
+    /// Use `HTTP(S)_PROXY`/`ALL_PROXY`, honoring `NO_PROXY`.
+    Auto,
+    /// The `proxy: nil`/`proxy: ""` option disables proxying.
+    Disabled,
+    /// An explicit `http://host:port` proxy.
+    Url(String),
+}
+
 struct Options {
     headers: Vec<(String, String)>,
     query: Vec<(String, String)>,
     timeout: Duration,
+    proxy: ProxySetting,
+}
+
+fn validate_header_name(name: &str, function: &str) -> VResult<()> {
+    if name.is_empty()
+        || name.bytes().any(|byte| {
+            byte <= b' ' || byte == 0x7f || byte == b':' || byte == b'\r' || byte == b'\n'
+        })
+    {
+        return Err(RuntimeError::new(format!(
+            "{function}: invalid header name `{name}`"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_header_value(name: &str, value: &str, function: &str) -> VResult<()> {
+    if value.contains('\r') || value.contains('\n') {
+        return Err(RuntimeError::new(format!(
+            "{function}: header `{name}` must not contain CR or LF"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_method(method: &str, function: &str) -> VResult<()> {
+    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase() || b == b'-') {
+        return Err(RuntimeError::new(format!(
+            "{function}: invalid HTTP method `{method}`"
+        )));
+    }
+    Ok(())
 }
 
 fn parse_options(opts: Option<&Map>, function: &str) -> VResult<Options> {
@@ -217,15 +258,18 @@ fn parse_options(opts: Option<&Map>, function: &str) -> VResult<Options> {
         headers: Vec::new(),
         query: Vec::new(),
         timeout: Duration::from_secs(30),
+        proxy: ProxySetting::Auto,
     };
     let Some(map) = opts else {
         return Ok(parsed);
     };
     if let Some(Value::Map(headers)) = map.get("headers") {
         for (name, value) in headers.borrow().iter() {
+            validate_header_name(name, function)?;
             let value = value.as_text().ok_or_else(|| {
                 RuntimeError::new(format!("{function}: header `{name}` must be text"))
             })?;
+            validate_header_value(name, value, function)?;
             parsed.headers.push((name.clone(), value.to_string()));
         }
     }
@@ -250,7 +294,33 @@ fn parse_options(opts: Option<&Map>, function: &str) -> VResult<Options> {
         };
         parsed.timeout = Duration::from_secs_f64(seconds.clamp(0.001, MAX_TIMEOUT));
     }
+    if let Some(value) = map.get("proxy") {
+        parsed.proxy = match value {
+            Value::Nil => ProxySetting::Disabled,
+            Value::Text(text) if text.trim().is_empty() => ProxySetting::Disabled,
+            Value::Text(text) => ProxySetting::Url(text.to_string()),
+            other => {
+                return Err(RuntimeError::new(format!(
+                    "{function}: proxy must be text or nil, not {}",
+                    other.type_name()
+                )))
+            }
+        };
+    }
     Ok(parsed)
+}
+
+fn is_sensitive_header(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "authorization" | "cookie" | "proxy-authorization"
+    )
+}
+
+fn same_origin(left: &Url, right: &Url) -> bool {
+    left.scheme() == right.scheme()
+        && left.host_str() == right.host_str()
+        && left.port_or_known_default() == right.port_or_known_default()
 }
 
 fn request_impl(
@@ -260,7 +330,8 @@ fn request_impl(
     body: Option<Vec<u8>>,
     default_content_type: Option<&str>,
 ) -> VResult<Value> {
-    let options = parse_options(opts, "fetch")?;
+    validate_method(method, "fetch")?;
+    let mut options = parse_options(opts, "fetch")?;
     let mut url = Url::parse(url_text)
         .map_err(|error| RuntimeError::new(format!("fetch: invalid URL `{url_text}`: {error}")))?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -276,16 +347,22 @@ fn request_impl(
         }
     }
 
+    // A single deadline covers every connection and redirect of the request.
+    let deadline = Instant::now() + options.timeout;
     let mut method = method.to_string();
     let mut body = body;
     let mut redirects = 0u8;
     loop {
+        if Instant::now() >= deadline {
+            return Ok(error_response("request deadline exceeded", url.as_str()));
+        }
         match perform(
             &method,
             &url,
             &options,
             body.as_deref(),
             default_content_type,
+            deadline,
         ) {
             Ok(response) => {
                 if response.status >= 300 && response.status < 400 && redirects < MAX_REDIRECTS {
@@ -295,6 +372,12 @@ fn request_impl(
                                 "fetch: invalid redirect to `{location}`: {error}"
                             ))
                         })?;
+                        // Never forward credentials across origins.
+                        if !same_origin(&url, &next) {
+                            options
+                                .headers
+                                .retain(|(name, _)| !is_sensitive_header(name));
+                        }
                         if response.status == 303
                             || ((response.status == 301 || response.status == 302)
                                 && method == "POST")
@@ -362,12 +445,175 @@ fn error_response(error: &str, url: &str) -> Value {
     ])
 }
 
+fn remaining_time(deadline: Instant) -> Result<Duration, String> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or_else(|| "request deadline exceeded".to_string())
+}
+
+fn host_header(host: &str, port: u16) -> String {
+    if port == 80 || port == 443 {
+        host.to_string()
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+fn origin_form(url: &Url) -> String {
+    let path = if url.path().is_empty() {
+        "/"
+    } else {
+        url.path()
+    };
+    match url.query() {
+        Some(query) => format!("{path}?{query}"),
+        None => path.to_string(),
+    }
+}
+
+/// Absolute request target for a plain HTTP request through a proxy. Built
+/// without userinfo so credentials embedded in the URL never reach the proxy.
+fn absolute_form(url: &Url, host: &str) -> String {
+    format!("{}://{}{}", url.scheme(), host, origin_form(url))
+}
+
+fn parse_proxy(text: &str) -> Result<Url, String> {
+    let url = Url::parse(text).map_err(|error| format!("invalid proxy URL `{text}`: {error}"))?;
+    if url.scheme() != "http" {
+        return Err(format!(
+            "only http:// proxies are supported, got `{}`",
+            url.scheme()
+        ));
+    }
+    if url.host_str().is_none() {
+        return Err(format!("proxy URL `{text}` has no host"));
+    }
+    Ok(url)
+}
+
+fn env_proxy(scheme: &str, host: &str) -> Option<String> {
+    if let Ok(no_proxy) = std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")) {
+        for entry in no_proxy.split(',') {
+            let entry = entry.trim().trim_start_matches('.');
+            if !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}"))) {
+                return None;
+            }
+        }
+    }
+    let keys: [&str; 4] = if scheme == "https" {
+        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+    } else {
+        ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+    };
+    for key in keys {
+        if let Ok(value) = std::env::var(key) {
+            if !value.trim().is_empty() {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+fn resolve_proxy(options: &Options, scheme: &str, host: &str) -> Result<Option<Url>, String> {
+    match &options.proxy {
+        ProxySetting::Disabled => Ok(None),
+        ProxySetting::Url(text) => parse_proxy(text).map(Some),
+        ProxySetting::Auto => match env_proxy(scheme, host) {
+            Some(text) => parse_proxy(&text).map(Some),
+            None => Ok(None),
+        },
+    }
+}
+
+fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
+    let addresses = resolve(host, port)?;
+    let mut last_error = String::new();
+    for address in &addresses {
+        match TcpStream::connect_timeout(address, timeout) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = error.to_string(),
+        }
+    }
+    Err(format!("could not connect to {host}:{port}: {last_error}"))
+}
+
+fn configure(tcp: &TcpStream, deadline: Instant) -> Result<(), String> {
+    let timeout = remaining_time(deadline)?;
+    tcp.set_read_timeout(Some(timeout))
+        .map_err(|error| format!("could not set read timeout: {error}"))?;
+    tcp.set_write_timeout(Some(timeout))
+        .map_err(|error| format!("could not set write timeout: {error}"))?;
+    let _ = tcp.set_nodelay(true);
+    Ok(())
+}
+
+fn send_connect(
+    tcp: &mut TcpStream,
+    target: &str,
+    proxy: &Url,
+    options: &Options,
+    deadline: Instant,
+) -> Result<(), String> {
+    let proxy_host = proxy.host_str().unwrap_or_default();
+    let proxy_port = proxy.port_or_known_default().unwrap_or(80);
+    let proxy_header = host_header(proxy_host, proxy_port);
+    let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {proxy_header}\r\n");
+    for (name, value) in &options.headers {
+        if name.eq_ignore_ascii_case("proxy-authorization") {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+    request.push_str("\r\n");
+    tcp.write_all(request.as_bytes())
+        .map_err(|error| format!("could not send CONNECT to proxy: {error}"))?;
+    tcp.flush()
+        .map_err(|error| format!("could not flush CONNECT: {error}"))?;
+    read_connect_response(tcp, deadline)
+}
+
+fn read_connect_response(tcp: &mut TcpStream, deadline: Instant) -> Result<(), String> {
+    let mut buffer = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        if Instant::now() >= deadline {
+            return Err("proxy CONNECT deadline exceeded".to_string());
+        }
+        let read = tcp
+            .read(&mut byte)
+            .map_err(|error| format!("could not read proxy response: {error}"))?;
+        if read == 0 {
+            return Err("proxy closed the connection during CONNECT".to_string());
+        }
+        buffer.push(byte[0]);
+        if buffer.ends_with(b"\r\n\r\n") {
+            break;
+        }
+        if buffer.len() > 16 * 1024 {
+            return Err("proxy CONNECT response is too large".to_string());
+        }
+    }
+    let text = String::from_utf8_lossy(&buffer);
+    let status = text
+        .lines()
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    if status != 200 {
+        return Err(format!("proxy CONNECT failed with status {status}"));
+    }
+    Ok(())
+}
+
 fn perform(
     method: &str,
     url: &Url,
     options: &Options,
     body: Option<&[u8]>,
     default_content_type: Option<&str>,
+    deadline: Instant,
 ) -> Result<Response, String> {
     let host = url
         .host_str()
@@ -375,49 +621,44 @@ fn perform(
     let port = url
         .port_or_known_default()
         .ok_or_else(|| format!("URL `{url}` has no port"))?;
-    let addresses = resolve(host, port)?;
-    let mut tcp = None;
-    let mut last_error = String::new();
-    for address in &addresses {
-        match TcpStream::connect_timeout(address, options.timeout) {
-            Ok(stream) => {
-                tcp = Some(stream);
-                break;
+    let host_header = host_header(host, port);
+    let proxy = resolve_proxy(options, url.scheme(), host)?;
+
+    let (mut stream, target): (Box<dyn crate::tls::ReadWrite>, String) = match &proxy {
+        Some(proxy) => {
+            let proxy_host = proxy
+                .host_str()
+                .ok_or_else(|| format!("proxy `{proxy}` has no host"))?;
+            let proxy_port = proxy.port_or_known_default().unwrap_or(80);
+            let mut tcp = connect(proxy_host, proxy_port, remaining_time(deadline)?)?;
+            configure(&tcp, deadline)?;
+            if url.scheme() == "https" {
+                send_connect(&mut tcp, &host_header, proxy, options, deadline)?;
+                configure(&tcp, deadline)?;
+                (
+                    Box::new(crate::tls::connect_tls(tcp, host)?),
+                    origin_form(url),
+                )
+            } else {
+                (Box::new(tcp), absolute_form(url, &host_header))
             }
-            Err(error) => last_error = error.to_string(),
         }
-    }
-    let tcp = tcp.ok_or_else(|| format!("could not connect to {host}:{port}: {last_error}"))?;
-    tcp.set_read_timeout(Some(options.timeout))
-        .map_err(|error| format!("could not set read timeout: {error}"))?;
-    tcp.set_write_timeout(Some(options.timeout))
-        .map_err(|error| format!("could not set write timeout: {error}"))?;
-    let _ = tcp.set_nodelay(true);
-
-    let mut stream: Box<dyn crate::tls::ReadWrite> = if url.scheme() == "https" {
-        Box::new(crate::tls::connect_tls(tcp, host)?)
-    } else {
-        Box::new(tcp)
-    };
-
-    let target = {
-        let path = if url.path().is_empty() {
-            "/"
-        } else {
-            url.path()
-        };
-        match url.query() {
-            Some(query) => format!("{path}?{query}"),
-            None => path.to_string(),
+        None => {
+            let tcp = connect(host, port, remaining_time(deadline)?)?;
+            configure(&tcp, deadline)?;
+            if url.scheme() == "https" {
+                (
+                    Box::new(crate::tls::connect_tls(tcp, host)?),
+                    origin_form(url),
+                )
+            } else {
+                (Box::new(tcp), origin_form(url))
+            }
         }
     };
+
     let mut request = String::new();
     request.push_str(&format!("{method} {target} HTTP/1.1\r\n"));
-    let host_header = if port == 80 || port == 443 {
-        host.to_string()
-    } else {
-        format!("{host}:{port}")
-    };
     request.push_str(&format!("Host: {host_header}\r\n"));
 
     let mut has_user_agent = false;
@@ -474,7 +715,7 @@ fn perform(
         .map_err(|error| format!("could not flush request: {error}"))?;
 
     let mut reader = BufReader::new(stream);
-    read_response(&mut reader, method == "HEAD")
+    read_response(&mut reader, method == "HEAD", deadline)
 }
 
 fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
@@ -488,12 +729,16 @@ fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
     Ok(addresses)
 }
 
-fn read_response(reader: &mut impl BufRead, head: bool) -> Result<Response, String> {
-    let status_line = read_line(reader)?;
+fn read_response(
+    reader: &mut impl BufRead,
+    head: bool,
+    deadline: Instant,
+) -> Result<Response, String> {
+    let status_line = read_line(reader, deadline)?;
     let status = parse_status(&status_line)?;
     let mut headers = Vec::new();
     loop {
-        let line = read_line(reader)?;
+        let line = read_line(reader, deadline)?;
         if line.is_empty() {
             break;
         }
@@ -505,7 +750,7 @@ fn read_response(reader: &mut impl BufRead, head: bool) -> Result<Response, Stri
     let body = if head {
         Vec::new()
     } else {
-        read_body(reader, &headers)?
+        read_body(reader, &headers, deadline)?
     };
     Ok(Response {
         status,
@@ -527,12 +772,16 @@ fn parse_status(line: &str) -> Result<u16, String> {
         .map_err(|_| format!("invalid status code: {line}"))
 }
 
-fn read_body(reader: &mut impl BufRead, headers: &[(String, String)]) -> Result<Vec<u8>, String> {
+fn read_body(
+    reader: &mut impl BufRead,
+    headers: &[(String, String)],
+    deadline: Instant,
+) -> Result<Vec<u8>, String> {
     let chunked = headers.iter().any(|(name, value)| {
         name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked")
     });
     if chunked {
-        return read_chunked(reader);
+        return read_chunked(reader, deadline);
     }
     if let Some(length) = headers
         .iter()
@@ -560,16 +809,16 @@ fn read_body(reader: &mut impl BufRead, headers: &[(String, String)]) -> Result<
     Ok(buffer)
 }
 
-fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, String> {
+fn read_chunked(reader: &mut impl BufRead, deadline: Instant) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
-        let line = read_line(reader)?;
+        let line = read_line(reader, deadline)?;
         let size_text = line.split(';').next().unwrap_or_default().trim();
         let size = usize::from_str_radix(size_text, 16)
             .map_err(|_| format!("invalid chunk size: {line}"))?;
         if size == 0 {
             loop {
-                let trailer = read_line(reader)?;
+                let trailer = read_line(reader, deadline)?;
                 if trailer.is_empty() {
                     break;
                 }
@@ -578,6 +827,9 @@ fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, String> {
         }
         if out.len() + size > MAX_BODY {
             return Err("response body is too large".to_string());
+        }
+        if Instant::now() >= deadline {
+            return Err("request deadline exceeded".to_string());
         }
         let mut chunk = vec![0u8; size];
         reader
@@ -592,7 +844,10 @@ fn read_chunked(reader: &mut impl BufRead) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn read_line(reader: &mut impl BufRead) -> Result<String, String> {
+fn read_line(reader: &mut impl BufRead, deadline: Instant) -> Result<String, String> {
+    if Instant::now() >= deadline {
+        return Err("request deadline exceeded".to_string());
+    }
     let mut buffer = Vec::new();
     let read = reader
         .read_until(b'\n', &mut buffer)

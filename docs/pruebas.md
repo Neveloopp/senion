@@ -38,6 +38,7 @@ sen test
 - Sin argumentos, recorre el directorio actual de forma recursiva.
 - Con argumentos, acepta rutas de archivos o directorios.
 - `python3 tools/test_http.py ./target/release/sen` ejecuta además una regresión local de HTTP binario, descarga y multipart.
+- `python3 tools/test_fetch.py ./target/release/sen` comprueba credenciales entre orígenes, rechazo de CR/LF y proxy (forma absoluta y `CONNECT`).
 - `python3 tools/test_ws.py ./target/release/sen` levanta un servidor WebSocket de eco y prueba texto, binario, ping y cierre.
 - `python3 tools/test_install.py ./target/release/sen` sirve un `tar.gz` local, ejecuta `install.sh` con `SENION_BASE_URL` y comprueba la verificación SHA-256, la instalación y `sen uninstall`.
 - Solo ejecuta archivos `*.test.sen`; ignora `sen_modules`, `target` y `.git`.

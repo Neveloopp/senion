@@ -12,96 +12,218 @@ pub type EnvRef = Rc<RefCell<Env>>;
 /// Ordered string map used by Senion values.
 ///
 /// Keys stay sorted, so iteration and JSON output match the old `BTreeMap`
-/// order. A single `Vec` keeps tiny maps (the common case) much smaller than a
-/// B-tree node, which matters for programs that create hundreds of thousands
-/// of maps.
+/// order. Small maps (the common case) are a flat sorted `Vec`, which is much
+/// smaller and faster for a handful of keys; once a map grows past
+/// [`SMALL_MAP`] entries it switches to a `BTreeMap` so insertions stay
+/// `O(log n)` instead of shifting the whole vector.
+const SMALL_MAP: usize = 16;
+
+#[derive(Clone, Debug)]
+enum MapRepr {
+    Small(Vec<(String, Value)>),
+    Large(BTreeMap<String, Value>),
+}
+
+impl Default for MapRepr {
+    fn default() -> Self {
+        MapRepr::Small(Vec::new())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Map {
-    entries: Vec<(String, Value)>,
+    repr: MapRepr,
+}
+
+/// Sorted iterator over a map's entries, over either representation.
+pub enum MapIter<'a> {
+    Small(std::slice::Iter<'a, (String, Value)>),
+    Large(std::collections::btree_map::Iter<'a, String, Value>),
+}
+
+impl<'a> Iterator for MapIter<'a> {
+    type Item = (&'a String, &'a Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            MapIter::Small(iter) => iter.next().map(|(key, value)| (key, value)),
+            MapIter::Large(iter) => iter.next(),
+        }
+    }
+}
+
+/// Mutable iterator over a map's values, over either representation.
+pub enum MapValuesMut<'a> {
+    Small(std::slice::IterMut<'a, (String, Value)>),
+    Large(std::collections::btree_map::ValuesMut<'a, String, Value>),
+}
+
+impl<'a> Iterator for MapValuesMut<'a> {
+    type Item = &'a mut Value;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            MapValuesMut::Small(iter) => iter.next().map(|(_, value)| value),
+            MapValuesMut::Large(iter) => iter.next(),
+        }
+    }
+}
+
+/// Owning sorted iterator over a map's entries.
+pub enum MapIntoIter {
+    Small(std::vec::IntoIter<(String, Value)>),
+    Large(std::collections::btree_map::IntoIter<String, Value>),
+}
+
+impl Iterator for MapIntoIter {
+    type Item = (String, Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            MapIntoIter::Small(iter) => iter.next(),
+            MapIntoIter::Large(iter) => iter.next(),
+        }
+    }
 }
 
 impl Map {
     pub fn new() -> Map {
         Map {
-            entries: Vec::new(),
+            repr: MapRepr::default(),
         }
     }
 
     pub fn with_capacity(capacity: usize) -> Map {
-        Map {
-            entries: Vec::with_capacity(capacity),
-        }
-    }
-
-    fn position(&self, key: &str) -> Result<usize, usize> {
-        self.entries
-            .binary_search_by(|(existing, _)| existing.as_str().cmp(key))
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        self.position(key).ok().map(|index| &self.entries[index].1)
-    }
-
-    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
-        self.position(key)
-            .ok()
-            .map(move |index| &mut self.entries[index].1)
-    }
-
-    pub fn contains_key(&self, key: &str) -> bool {
-        self.position(key).is_ok()
-    }
-
-    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
-        match self.position(&key) {
-            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
-            Err(index) => {
-                self.entries.insert(index, (key, value));
-                None
+        if capacity > SMALL_MAP {
+            Map {
+                repr: MapRepr::Large(BTreeMap::new()),
+            }
+        } else {
+            Map {
+                repr: MapRepr::Small(Vec::with_capacity(capacity)),
             }
         }
     }
 
+    fn small_position(entries: &[(String, Value)], key: &str) -> Result<usize, usize> {
+        entries.binary_search_by(|(existing, _)| existing.as_str().cmp(key))
+    }
+
+    pub fn len(&self) -> usize {
+        match &self.repr {
+            MapRepr::Small(entries) => entries.len(),
+            MapRepr::Large(map) => map.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        match &self.repr {
+            MapRepr::Small(entries) => Self::small_position(entries, key)
+                .ok()
+                .map(|index| &entries[index].1),
+            MapRepr::Large(map) => map.get(key),
+        }
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match &mut self.repr {
+            MapRepr::Small(entries) => match Self::small_position(entries, key) {
+                Ok(index) => Some(&mut entries[index].1),
+                Err(_) => None,
+            },
+            MapRepr::Large(map) => map.get_mut(key),
+        }
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        match &self.repr {
+            MapRepr::Small(entries) => Self::small_position(entries, key).is_ok(),
+            MapRepr::Large(map) => map.contains_key(key),
+        }
+    }
+
+    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
+        if let MapRepr::Large(map) = &mut self.repr {
+            return map.insert(key, value);
+        }
+        let convert = if let MapRepr::Small(entries) = &mut self.repr {
+            match Self::small_position(entries, &key) {
+                Ok(index) => return Some(std::mem::replace(&mut entries[index].1, value)),
+                Err(_) if entries.len() >= SMALL_MAP => true,
+                Err(index) => {
+                    entries.insert(index, (key, value));
+                    return None;
+                }
+            }
+        } else {
+            false
+        };
+        if convert {
+            let old = match std::mem::replace(&mut self.repr, MapRepr::Small(Vec::new())) {
+                MapRepr::Small(entries) => entries,
+                other => {
+                    self.repr = other;
+                    return None;
+                }
+            };
+            let mut large: BTreeMap<String, Value> = old.into_iter().collect();
+            large.insert(key, value);
+            self.repr = MapRepr::Large(large);
+        }
+        None
+    }
+
     pub fn remove(&mut self, key: &str) -> Option<Value> {
-        self.position(key)
-            .ok()
-            .map(|index| self.entries.remove(index).1)
+        match &mut self.repr {
+            MapRepr::Small(entries) => Self::small_position(entries, key)
+                .ok()
+                .map(|index| entries.remove(index).1),
+            MapRepr::Large(map) => map.remove(key),
+        }
     }
 
     pub fn clear(&mut self) {
-        self.entries.clear();
+        self.repr = MapRepr::Small(Vec::new());
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
-        self.entries.iter().map(|(key, value)| (key, value))
+    pub fn iter(&self) -> MapIter<'_> {
+        match &self.repr {
+            MapRepr::Small(entries) => MapIter::Small(entries.iter()),
+            MapRepr::Large(map) => MapIter::Large(map.iter()),
+        }
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &String> {
-        self.entries.iter().map(|(key, _)| key)
+        self.iter().map(|(key, _)| key)
     }
 
     pub fn values(&self) -> impl Iterator<Item = &Value> {
-        self.entries.iter().map(|(_, value)| value)
+        self.iter().map(|(_, value)| value)
     }
 
-    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
-        self.entries.iter_mut().map(|(_, value)| value)
+    pub fn values_mut(&mut self) -> MapValuesMut<'_> {
+        match &mut self.repr {
+            MapRepr::Small(entries) => MapValuesMut::Small(entries.iter_mut()),
+            MapRepr::Large(map) => MapValuesMut::Large(map.values_mut()),
+        }
     }
 }
 
 impl From<BTreeMap<String, Value>> for Map {
     fn from(map: BTreeMap<String, Value>) -> Map {
-        let mut out = Map::with_capacity(map.len());
-        out.entries.extend(map);
-        out
+        if map.len() <= SMALL_MAP {
+            Map {
+                repr: MapRepr::Small(map.into_iter().collect()),
+            }
+        } else {
+            Map {
+                repr: MapRepr::Large(map),
+            }
+        }
     }
 }
 
@@ -125,23 +247,22 @@ impl Extend<(String, Value)> for Map {
 
 impl IntoIterator for Map {
     type Item = (String, Value);
-    type IntoIter = std::vec::IntoIter<(String, Value)>;
+    type IntoIter = MapIntoIter;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries.into_iter()
+        match self.repr {
+            MapRepr::Small(entries) => MapIntoIter::Small(entries.into_iter()),
+            MapRepr::Large(map) => MapIntoIter::Large(map.into_iter()),
+        }
     }
 }
 
 impl<'a> IntoIterator for &'a Map {
     type Item = (&'a String, &'a Value);
-    type IntoIter = std::vec::IntoIter<(&'a String, &'a Value)>;
+    type IntoIter = MapIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.entries
-            .iter()
-            .map(|(key, value)| (key, value))
-            .collect::<Vec<_>>()
-            .into_iter()
+        self.iter()
     }
 }
 
@@ -255,7 +376,12 @@ fn env_at(env: &EnvRef, depth: usize) -> Option<EnvRef> {
     Some(cur)
 }
 
-fn lookup_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
+fn lookup_cached(
+    env: &EnvRef,
+    name: &str,
+    cache: &Cell<u64>,
+    count: Option<&Cell<u64>>,
+) -> Option<Value> {
     if let Some((depth, index)) = cache_parts(cache.get()) {
         if depth == 0 {
             // Local caches are validated in place; new bindings are appended,
@@ -268,11 +394,19 @@ fn lookup_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
             }
         } else {
             // An outer lookup must yield to a local binding that appeared
-            // after the cache was filled.
-            if let Some(index) = env.borrow().vars.index_of(name) {
-                let value = env.borrow().vars.entries[index].1.clone();
-                cache.set(index as u64);
-                return Some(value);
+            // after the cache was filled. Bindings are only appended to a
+            // frame while it runs, so an unchanged length means nothing new
+            // can shadow the cached name and the local scan can be skipped.
+            let len = env.borrow().vars.len() as u64;
+            if count.is_none_or(|count| count.get() != len) {
+                if let Some(index) = env.borrow().vars.index_of(name) {
+                    let value = env.borrow().vars.entries[index].1.clone();
+                    cache.set(index as u64);
+                    return Some(value);
+                }
+                if let Some(count) = count {
+                    count.set(len);
+                }
             }
             if let Some(target) = env_at(env, depth) {
                 let borrowed = target.borrow();
@@ -294,6 +428,11 @@ fn lookup_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
         if let Some(index) = found {
             let value = cur.borrow().vars.entries[index].1.clone();
             cache.set(((depth as u64) << 32) | (index as u64 & 0xffff_ffff));
+            if let Some(count) = count {
+                if depth > 0 {
+                    count.set(env.borrow().vars.len() as u64);
+                }
+            }
             return Some(value);
         }
         cur = parent?;
@@ -301,7 +440,13 @@ fn lookup_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
     }
 }
 
-fn assign_cached(env: &EnvRef, name: &str, value: Value, cache: &Cell<u64>) -> bool {
+fn assign_cached(
+    env: &EnvRef,
+    name: &str,
+    value: Value,
+    cache: &Cell<u64>,
+    count: Option<&Cell<u64>>,
+) -> bool {
     if let Some((depth, index)) = cache_parts(cache.get()) {
         if depth == 0 {
             let mut borrowed = env.borrow_mut();
@@ -312,12 +457,19 @@ fn assign_cached(env: &EnvRef, name: &str, value: Value, cache: &Cell<u64>) -> b
                 }
             }
         } else {
-            // A newly created local binding shadows the cached outer one.
-            let local = env.borrow().vars.index_of(name);
-            if let Some(index) = local {
-                env.borrow_mut().vars.entries[index].1 = value;
-                cache.set(index as u64);
-                return true;
+            // A newly created local binding shadows the cached outer one; the
+            // length check skips the scan when the frame has not changed.
+            let len = env.borrow().vars.len() as u64;
+            if count.is_none_or(|count| count.get() != len) {
+                let local = env.borrow().vars.index_of(name);
+                if let Some(index) = local {
+                    env.borrow_mut().vars.entries[index].1 = value;
+                    cache.set(index as u64);
+                    return true;
+                }
+                if let Some(count) = count {
+                    count.set(len);
+                }
             }
             if let Some(target) = env_at(env, depth) {
                 let mut borrowed = target.borrow_mut();
@@ -340,6 +492,11 @@ fn assign_cached(env: &EnvRef, name: &str, value: Value, cache: &Cell<u64>) -> b
         if let Some(index) = found {
             cur.borrow_mut().vars.entries[index].1 = value;
             cache.set(((depth as u64) << 32) | (index as u64 & 0xffff_ffff));
+            if let Some(count) = count {
+                if depth > 0 {
+                    count.set(env.borrow().vars.len() as u64);
+                }
+            }
             return true;
         }
         match parent {
@@ -388,11 +545,23 @@ impl Env {
     }
 
     pub fn get(env: &EnvRef, name: &str) -> Option<Value> {
-        lookup_cached(env, name, &Cell::new(NO_CACHE))
+        lookup_cached(env, name, &Cell::new(NO_CACHE), None)
     }
 
     pub fn get_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
-        lookup_cached(env, name, cache)
+        lookup_cached(env, name, cache, None)
+    }
+
+    /// Like [`Env::get_cached`], but also remembers how many local bindings the
+    /// frame had when the outer cache was filled, so later lookups can skip the
+    /// shadow-scan while the frame keeps its bindings stable.
+    pub fn get_cached2(
+        env: &EnvRef,
+        name: &str,
+        cache: &Cell<u64>,
+        count: &Cell<u64>,
+    ) -> Option<Value> {
+        lookup_cached(env, name, cache, Some(count))
     }
 
     pub fn define(env: &EnvRef, name: impl Into<Rc<str>>, value: Value) {
@@ -407,11 +576,22 @@ impl Env {
 
     /// Assign to the nearest existing binding. Returns false if there is none.
     pub fn set_existing(env: &EnvRef, name: &str, value: Value) -> bool {
-        assign_cached(env, name, value, &Cell::new(NO_CACHE))
+        assign_cached(env, name, value, &Cell::new(NO_CACHE), None)
     }
 
     pub fn set_cached(env: &EnvRef, name: &str, value: Value, cache: &Cell<u64>) -> bool {
-        assign_cached(env, name, value, cache)
+        assign_cached(env, name, value, cache, None)
+    }
+
+    /// Counting variant of [`Env::set_cached`], see [`Env::get_cached2`].
+    pub fn set_cached2(
+        env: &EnvRef,
+        name: &str,
+        value: Value,
+        cache: &Cell<u64>,
+        count: &Cell<u64>,
+    ) -> bool {
+        assign_cached(env, name, value, cache, Some(count))
     }
 }
 

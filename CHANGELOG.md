@@ -2,6 +2,30 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.5] — 2026-12-13
+
+Quinta beta pública. Corrige un fallo del colector de ciclos, acelera mapas grandes y variables globales, y endurece `fetch`. Sigue sin declararse estable.
+
+### Corregido
+
+- **Colector de ciclos:** un ámbito que seguía vivo en la pila del llamante podía vaciarse y producir `undefined name` (por ejemplo, un cierre guardado en un contenedor que el llamante sigue usando). Los argumentos de los marcos con cierres se fijan como raíces del marcado, lo que cierra el único hueco que dejaban las pilas de operandos. Añadida `tests/cycles.test.sen`.
+- `fetch`: ya no reenvía `authorization`, `cookie` ni `proxy-authorization` cuando una redirección cambia de origen.
+- `fetch`: rechaza nombres y valores de cabecera con CR/LF o controles, y métodos de petición inválidos, antes de abrir el socket.
+
+### Añadido
+
+- `fetch`: `timeout` es ahora un **plazo total** que cubre conexión, lectura, escritura y redirecciones.
+- `fetch`: soporte de proxy con la opción `proxy` o las variables `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` y `NO_PROXY`; forma absoluta para `http` y túnel `CONNECT` para `https`.
+- `tools/test_fetch.py`: regresión de credenciales, CR/LF y proxy, integrada en Makefile y CI.
+- `tools/bench.py`: benchmarks de 200.000 claves en un solo mapa, 200.000 cierres transitorios y lectura de local frente a global, con presupuestos de memoria.
+- `SENION_NO_CYCLE_COLLECT=1` desactiva el colector para medir su coste (y como escape).
+
+### Cambiado
+
+- **`Map` híbrido:** los mapas pequeños siguen siendo un `Vec` ordenado; a partir de 16 claves pasan a un `BTreeMap`, de modo que insertar 200.000 claves deja de ser cuadrático.
+- **Caché de variables:** los accesos a nombres externos (`depth > 0`) recuerdan cuántos enlaces tenía el marco y evitan el recorrido lineal de sombreado mientras no cambien; una global dentro de una función cuesta ya lo mismo que una local.
+- El README aclara que el objetivo de velocidad se mide a nivel de script completo, no por operación.
+
 ## [1.0.0-beta.4] — 2026-12-13
 
 Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía, HTTP con TLS y WebSocket, más `use ... as`, y se publica la primera release con `sen upgrade` validado. Senion sigue sin declararse estable; quedan los ciclos formados solo por listas o mapas.

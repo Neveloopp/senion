@@ -49,6 +49,70 @@ end
 echo(len(m))
 """
 
+LOCAL_READ = """fn uso(n)
+    x := 0
+    i := 0
+    total := 0
+    while i < n do
+        total += x
+        i += 1
+    end
+    return total
+end
+echo(uso(10000000))
+"""
+
+GLOBAL_READ = """x := 0
+fn uso(n)
+    i := 0
+    total := 0
+    while i < n do
+        total += x
+        i += 1
+    end
+    return total
+end
+echo(uso(10000000))
+"""
+
+BIGMAP = """big := {}
+i := 0
+while i < 200000 do
+    big["k" + str(i)] = i
+    i += 1
+end
+total := 0
+i = 0
+while i < 200000 do
+    total += big["k" + str(i)]
+    i += 1
+end
+echo(total)
+"""
+
+CLOSURES = """fn make_pair()
+    a := fn(n)
+        when n <= 0 then
+            return "a"
+        end
+        return b(n - 1)
+    end
+    b := fn(n)
+        when n <= 0 then
+            return "b"
+        end
+        return a(n - 1)
+    end
+    return a
+end
+i := 0
+while i < 200000 do
+    f := make_pair()
+    i += 1
+end
+echo(f(10))
+"""
+
 FIB_PY = """def fib(n):
     if n < 2:
         return n
@@ -66,6 +130,8 @@ print(total)
 
 HELLO_BUDGET_KB = 6 * 1024
 MAPS_BUDGET_KB = 80 * 1024
+BIGMAP_BUDGET_KB = 64 * 1024
+CLOSURES_BUDGET_KB = 32 * 1024
 
 
 def median_ms(command, runs, env=None):
@@ -96,8 +162,10 @@ def best_ms(command, runs, env=None):
     return best
 
 
-def peak_rss_kb(sen, script):
+def peak_rss_kb(sen, script, extra_env=None):
     env = dict(os.environ, SENION_MEMORY_REPORT="1")
+    if extra_env:
+        env.update(extra_env)
     result = subprocess.run(
         [sen, str(script)], capture_output=True, text=True, env=env
     )
@@ -186,6 +254,42 @@ def main():
         maps_kb = peak_rss_kb(sen, maps)
         results["maps200k_rss_kb"] = maps_kb
 
+        bigmap = root / "bigmap.sen"
+        bigmap.write_text(BIGMAP)
+        results["bigmap200k_ms"] = round(
+            median_ms([sen, str(bigmap)], 1 if args.quick else 3), 3
+        )
+        bigmap_kb = peak_rss_kb(sen, bigmap)
+        results["bigmap200k_rss_kb"] = bigmap_kb
+
+        local_read = root / "local_read.sen"
+        global_read = root / "global_read.sen"
+        local_read.write_text(LOCAL_READ)
+        global_read.write_text(GLOBAL_READ)
+        read_runs = 1 if args.quick else 2
+        results["local_read_ms"] = round(median_ms([sen, str(local_read)], read_runs), 3)
+        results["global_read_ms"] = round(median_ms([sen, str(global_read)], read_runs), 3)
+
+        closures = root / "closures.sen"
+        closures.write_text(CLOSURES)
+        results["closures200k_ms"] = round(
+            median_ms([sen, str(closures)], 1 if args.quick else 2), 3
+        )
+        closures_kb = peak_rss_kb(sen, closures)
+        results["closures200k_rss_kb"] = closures_kb
+        if not args.quick:
+            results["closures200k_nocollect_ms"] = round(
+                median_ms(
+                    [sen, str(closures)],
+                    2,
+                    env=dict(os.environ, SENION_NO_CYCLE_COLLECT="1"),
+                ),
+                3,
+            )
+            results["closures200k_nocollect_rss_kb"] = peak_rss_kb(
+                sen, closures, {"SENION_NO_CYCLE_COLLECT": "1"}
+            )
+
     size = pathlib.Path(sen).stat().st_size
     results["binary_bytes"] = size
 
@@ -225,6 +329,34 @@ def main():
             + (f"; {maps_kb / 1024:.1f} MiB RSS" if maps_kb else ""),
             "<= 80 MiB RSS",
         ),
+        (
+            "200k keys in 1 map",
+            f"{results['bigmap200k_ms']:.1f} ms"
+            + (f"; {bigmap_kb / 1024:.1f} MiB RSS" if bigmap_kb else ""),
+            "<= 64 MiB RSS",
+        ),
+        (
+            "local read 10M",
+            f"{results['local_read_ms']:.1f} ms",
+            "baseline",
+        ),
+        (
+            "global read in fn 10M",
+            f"{results['global_read_ms']:.1f} ms; "
+            f"{results['global_read_ms'] / results['local_read_ms']:.2f}x local",
+            "= local",
+        ),
+        (
+            "200k closures",
+            f"{results['closures200k_ms']:.1f} ms"
+            + (f"; {closures_kb / 1024:.1f} MiB RSS" if closures_kb else "")
+            + (
+                f" (sin colector: {results['closures200k_nocollect_ms']:.0f} ms, {results['closures200k_nocollect_rss_kb'] / 1024:.1f} MiB)"
+                if results.get("closures200k_nocollect_ms")
+                else ""
+            ),
+            "<= 32 MiB RSS",
+        ),
         ("binary size", f"{size / 1024 / 1024:.2f} MiB", "few MB incl. TLS"),
     ]
     formats(rows)
@@ -237,6 +369,15 @@ def main():
     if maps_kb and maps_kb > MAPS_BUDGET_KB:
         failures.append(
             f"200k maps used {maps_kb / 1024:.1f} MiB (budget {MAPS_BUDGET_KB / 1024:.0f} MiB)"
+        )
+    if bigmap_kb and bigmap_kb > BIGMAP_BUDGET_KB:
+        failures.append(
+            f"a single 200k-key map used {bigmap_kb / 1024:.1f} MiB (budget {BIGMAP_BUDGET_KB / 1024:.0f} MiB)"
+        )
+    if closures_kb and closures_kb > CLOSURES_BUDGET_KB:
+        failures.append(
+            f"200k closures used {closures_kb / 1024:.1f} MiB (budget {CLOSURES_BUDGET_KB / 1024:.0f} MiB); "
+            "the cycle collector may not be reclaiming transient closures"
         )
 
     if args.json:

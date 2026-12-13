@@ -156,7 +156,7 @@ sen repl
 Sesión interactiva que conserva variables y funciones entre fragmentos:
 
 ```
-Senion 1.0.0-beta.4 REPL. :help for help, :quit to exit.
+Senion 1.0.0-beta.5 REPL. :help for help, :quit to exit.
 sen> x := 21
 sen> x * 2
 42
@@ -260,7 +260,7 @@ sen -v
 ```
 
 ```
-sen 1.0.0-beta.4
+sen 1.0.0-beta.5
 ```
 
 ## `sen upgrade` y `sen uninstall`

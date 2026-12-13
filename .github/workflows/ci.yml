@@ -80,6 +80,9 @@ jobs:
       - name: Binary HTTP and multipart
         run: python3 tools/test_http.py ./target/release/sen
 
+      - name: Fetch hardening
+        run: python3 tools/test_fetch.py ./target/release/sen
+
       - name: Native WebSocket client
         run: python3 tools/test_ws.py ./target/release/sen
 

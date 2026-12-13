@@ -252,6 +252,7 @@ Medición del 2026-12-13 en Linux x86_64 (musl, `release`), con el binario de ~3
 | 200.000 mapas de una clave | 44,2 MB RSS | — | ≤80 MB |
 
 - El bytecode se compila en cada arranque; no hay JIT ni caché en disco.
+- La velocidad se mide sobre scripts completos, con el arranque incluido; no es una garantía por operación.
 - `Value` mide 24 bytes; listas y mapas se comparten por `Rc`.
 - El colector de entornos se activa cada 512 unidades de trabajo, no en cada instrucción.
 - Los marcos sin literales de cierre se reciclan y los ámbitos solo se registran cuando un cierre los captura.
