@@ -12,6 +12,7 @@
 #   SENION_INSTALL_DIR   destination directory
 #   SENION_REPO          GitHub repository (default: Neveloopp/senion)
 #   SENION_BIN           install this binary instead of downloading one
+#   SENION_BASE_URL      override the download base URL (mirrors and tests)
 #   SENION_FORCE_BUILD=1 compile from the current source tree with Cargo
 
 set -eu
@@ -142,6 +143,7 @@ download_binary() {
     else
         base="https://github.com/$REPO/releases/latest/download"
     fi
+    [ -n "${SENION_BASE_URL:-}" ] && base=$SENION_BASE_URL
     TMP=$(mktemp -d 2>/dev/null || mktemp -d -t senion)
     trap 'rm -rf "$TMP"' EXIT INT TERM
 

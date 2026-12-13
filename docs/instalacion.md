@@ -43,6 +43,7 @@ En Windows instala en `%LOCALAPPDATA%\Programs\senion` y modifica el `PATH` del 
 | `SENION_INSTALL_DIR` | Cambia el directorio de destino. |
 | `SENION_REPO` | Cambia el repositorio de GitHub (por defecto `Neveloopp/senion`). |
 | `SENION_BIN` | Instala un binario local; no descarga. Útil en CI. |
+| `SENION_BASE_URL` | Cambia la URL base de descarga (espejos y pruebas). |
 | `SENION_FORCE_BUILD=1` | Compila con Cargo desde el árbol actual. |
 
 ```bash

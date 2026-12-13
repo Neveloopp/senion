@@ -18,6 +18,7 @@ Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía
 - `tools/bench.py` y `make bench`: miden arranque, memoria, `fib(30)`, bucle de 10M, 200.000 mapas y tamaño del binario, con comparación contra CPython.
 - Página [`docs/rendimiento.md`](docs/rendimiento.md) con objetivos, método y resultados.
 - La CI imprime el tamaño del binario en cada sistema y ejecuta los benchmarks en Linux; las releases publican un `SIZES.txt`.
+- `tools/test_install.py` y la variable `SENION_BASE_URL` permiten probar `install.sh` de extremo a extremo (descarga, SHA-256, instalación y `sen uninstall`) contra un servidor local.
 
 ### Cambiado
 
