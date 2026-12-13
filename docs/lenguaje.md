@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.3. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.4. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -553,7 +553,17 @@ Reglas del cargador:
 5. Cada archivo se expande una sola vez por programa.
 6. Un ciclo de imports produce un error de compilación con la cadena de archivos.
 
-Los módulos comparten el mismo espacio de nombres global; no hay `export` ni `import as`. Los nombres de funciones y variables deben ser únicos en el programa final.
+Los módulos comparten el mismo espacio de nombres global; no hay `export` ni `import as` para archivos. Cualquier nombre global, en cambio, se puede abreviar con `use ... as`:
+
+```senion
+use fetch as f
+use crypto as c
+
+datos := f.get_json("https://example.com/api")
+firma := c.hmac_sha256("clave", "mensaje")
+```
+
+`use nombre as alias` equivale a `alias := nombre`. Sirve sobre todo para los espacios integrados (`fetch`, `ws`, `crypto`, `http`, `web`, `text`, ...). No se puede aplicar a una ruta de archivo: `use "./lib.sen" as lib` es un error de compilación, porque los módulos de archivo se expanden en el mismo espacio de nombres.
 
 ## Errores, `attempt` y `assert`
 

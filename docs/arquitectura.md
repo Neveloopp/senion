@@ -1,6 +1,6 @@
 # Arquitectura interna
 
-Senion es un intérprete de bytecode escrito en Rust, sin dependencias externas. Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
+Senion es un intérprete de bytecode escrito en Rust. Casi todo se apoya en la biblioteca estándar; solo el TLS y la criptografía usan crates, y todos son de Rust puro (sin C, sin OpenSSL y sin un runtime asíncrono). Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
 
 ## Objetivos
 
@@ -45,8 +45,11 @@ El bytecode se produce y se ejecuta en memoria. `sen run` y `sen archivo.sen` no
 | `src/diag.rs` | Posiciones, mapa de fuentes, diagnósticos y trazas. |
 | `src/json.rs` | Parser y serializador JSON propio. |
 | `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP con `std::net`, URLs. |
+| `src/fetch.rs` | Cliente HTTP/1.1 nativo con TLS, redirecciones y cuerpos binarios. |
+| `src/ws.rs` | Cliente WebSocket nativo sobre `tungstenite` y el mismo TLS que `fetch`. |
+| `src/tls.rs` | Configuración `rustls` compartida y arranque del proveedor RustCrypto. |
 | `src/pkg.rs` | Manifiesto `senion.json` y gestor de paquetes de GitHub. |
-| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM, incluidas conversiones binarias en `bin.rs`. |
+| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM: `bin.rs` (bytes), `crypto.rs` (hashes), etc. |
 | `src/main.rs` | CLI, REPL, `doctor`, ejecutor de pruebas y resolución de proyectos. |
 
 ## Lexer
@@ -164,17 +167,18 @@ La VM es una máquina de pila de un solo hilo.
 
 ## Biblioteca estándar
 
-`src/builtins/mod.rs` instala seis grupos en la raíz de la VM y después `net::install` añade HTTP, web y URLs:
+`src/builtins/mod.rs` instala nueve grupos en la raíz de la VM y después `net::install` añade HTTP, web y URLs:
 
 | Módulo | Contenido |
 | --- | --- |
 | `core.rs` | `echo`, `print`, conversiones, `bytes`, `len`, `range`, `attempt`, `assert`, `test`, entrada/salida, reloj básico. |
 | `bin.rs` | Hexadecimal y conversiones entre bytes y texto UTF-8. |
+| `crypto.rs` | SHA-1/256/512, HMAC, base64, aleatoriedad y comparación en tiempo constante. |
 | `collections.rs` | Listas, mapas, transformación, orden, agregación y mutación. |
 | `text.rs` | Texto, Unicode, recorte, relleno, HTML. |
 | `data.rs` | JSON, CSV y utilidades de mapas. |
 | `system.rs` | Matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y SO. |
-| `net.rs` | Cliente HTTP, servidor web y URLs. |
+| `net.rs` | Cliente HTTP vía `curl`, servidor web y URLs. |
 
 Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity` y devuelve `VResult<Value>`. Los nombres se registran como globales y, cuando tiene sentido, también dentro de un espacio de nombres (`text.*`, `lists.*`, etc.).
 
@@ -189,6 +193,12 @@ Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity`
 La URL y las cabeceras (que pueden contener tokens) van en un archivo de configuración privado con permisos `0600`, pasado con `--config`. No aparecen en `argv`, así que `ps` y `/proc/<pid>/cmdline` no los exponen. El cuerpo de la petición se envía por stdin y la respuesta se recoge en archivos temporales que se borran al terminar.
 
 Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición. `get_json` y `post_json` incluyen el estado HTTP, la causa de red y un fragmento del cuerpo en el error. `get_bytes`/`post_bytes` conservan el cuerpo como `bytes`; `download` hace que curl escriba directamente al archivo de destino por bloques; `post_multipart` construye un cuerpo `multipart/form-data` limitado a 64 MB.
+
+### HTTP y WebSocket nativos
+
+`fetch.*` y `ws.*` no lanzan procesos. `fetch` abre un `TcpStream`, escribe una petición HTTP/1.1 y lee la respuesta (con `Content-Length` o `chunked`), siguiendo hasta cinco redirecciones. Para `https` y `wss` envuelve el socket con `rustls::StreamOwned`. La configuración TLS se construye una vez en `tls.rs`: raíces de `webpki-roots` y el proveedor puro `rustls-rustcrypto`, de modo que no hace falta un compilador de C ni `ring`. `ws` reutiliza esa configuración y guarda cada `WebSocket` en un registro por hilo; la API expone un identificador entero y `tungstenite` se encarga del framing. Como las funciones nativas son síncronas, ambas bloquean la VM mientras dura la operación.
+
+Las únicas dependencias son de Rust puro: `rustls` + `rustls-rustcrypto` + `webpki-roots` (TLS), `tungstenite` (WebSocket), `sha1`/`sha2`/`hmac`/`base64`/`getrandom` (criptografía) y `url` (análisis de URLs). No hay `ring`, `aws-lc-rs`, OpenSSL ni Tokio, así que el binario no necesita un compilador de C ni un runtime asíncrono.
 
 ### Servidor web
 
@@ -231,14 +241,14 @@ La columna es aproximada: se calcula la indentación de la línea. No hay interv
 
 ## Rendimiento y recursos
 
-Medición del 2026-12-12 en Linux x86_64 (musl, `release`), con el binario de ~1,7 MB:
+Medición del 2026-12-13 en Linux x86_64 (musl, `release`), con el binario de ~3,6 MB (incluye TLS):
 
 | Prueba | Senion | CPython 3.13.18 | Objetivo |
 | --- | ---: | ---: | --- |
-| `echo("hola")` | 1,8 ms de mediana; 1,5 MB RSS | — | ≤10 ms; ≤6 MB |
-| `sen --version` | 0,7 ms; 0,9 MB RSS | — | — |
-| `fib(30)` | 272,7 ms de mediana | 117,4 ms | ≤3× |
-| Bucle `while` de 10M | 984,9 ms de mediana | 815,4 ms | ≤3× |
+| `echo("hola")` | 1,3 ms de mediana; 1,9 MB RSS | — | ≤10 ms; ≤6 MB |
+| `sen --version` | 1,1 ms | — | — |
+| `fib(30)` | 265,0 ms de mediana | 124,9 ms | ≤3× |
+| Bucle `while` de 10M | 980,4 ms de mediana | 903,1 ms | ≤3× |
 | 200.000 mapas de una clave | 44,2 MB RSS | — | ≤80 MB |
 
 - El bytecode se compila en cada arranque; no hay JIT ni caché en disco.

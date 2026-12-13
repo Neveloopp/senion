@@ -182,8 +182,29 @@ fn expand_stmt(
 ) -> Result<Vec<Stmt>, Diagnostic> {
     let pos = stmt.pos;
     match stmt.kind {
-        StmtKind::Use(path) => {
-            let target = resolve_module(&path, base_dir).ok_or_else(|| {
+        StmtKind::Use { path, alias } => {
+            let resolved = resolve_module(&path, base_dir);
+            if let Some(alias) = alias {
+                if resolved.is_none() && is_native_module_name(&path) {
+                    return Ok(vec![Stmt {
+                        kind: StmtKind::Define {
+                            target: Pattern::new(PatternKind::Bind(alias), pos),
+                            value: Expr::new(ExprKind::Ident(path), pos),
+                        },
+                        pos,
+                    }]);
+                }
+                if resolved.is_some() {
+                    return Err(Diagnostic::error(
+                        format!("`use ... as` cannot alias the file module `{path}`"),
+                        pos,
+                    )
+                    .with_hint(
+                        "aliasing is only available for built-in namespaces, e.g. `use fetch as f`",
+                    ));
+                }
+            }
+            let target = resolved.ok_or_else(|| {
                 let mut message = format!("module `{path}` was not found");
                 if !path.starts_with('.') && !path.starts_with('/') {
                     message
@@ -370,6 +391,16 @@ fn expand_expr(
 }
 
 /// Resolve a module path using the same rules as the runtime loader.
+/// True when `path` looks like a built-in namespace rather than a file.
+fn is_native_module_name(path: &str) -> bool {
+    let mut chars = path.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
 pub fn resolve_module(spec: &str, base_dir: &Path) -> Option<PathBuf> {
     let raw = PathBuf::from(spec);
     let mut candidates: Vec<PathBuf> = Vec::new();

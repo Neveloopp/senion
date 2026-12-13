@@ -41,7 +41,11 @@ pub enum StmtKind {
     Break,
     Continue,
     /// Compile-time module include. The loader expands it before compilation.
-    Use(String),
+    /// A built-in namespace can be bound to a shorter name with `use x as y`.
+    Use {
+        path: String,
+        alias: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug)]

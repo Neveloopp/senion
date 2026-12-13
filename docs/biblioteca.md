@@ -1,6 +1,6 @@
 # Biblioteca estándar
 
-La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `web`, `url`).
+La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `crypto`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `fetch`, `ws`, `web`, `url`).
 
 Convenciones de esta página:
 
@@ -71,6 +71,30 @@ assert(bin.to_text(bytes("ñ")) == "ñ")
 ```
 
 Los bytes admiten índices, cortes, iteración, igualdad, orden lexicográfico, concatenación con `+` y repetición con `*`. Son inmutables. `fs.read_bytes` devuelve este tipo y `fs.write_bytes` acepta bytes o una lista de enteros.
+
+## Criptografía
+
+Espacio `crypto`. Todas las funciones aceptan `bytes` o texto (UTF-8) y devuelven hexadecimal en minúsculas, salvo donde se indique.
+
+| Función | Descripción |
+| --- | --- |
+| `crypto.sha1(datos)` | SHA-1 en hexadecimal. |
+| `crypto.sha256(datos)` | SHA-256 en hexadecimal. |
+| `crypto.sha512(datos)` | SHA-512 en hexadecimal. |
+| `crypto.hmac_sha256(clave, mensaje)` | HMAC-SHA-256 en hexadecimal. |
+| `crypto.hmac_sha512(clave, mensaje)` | HMAC-SHA-512 en hexadecimal. |
+| `crypto.base64_encode(datos)` | Codifica en base64 estándar con relleno. |
+| `crypto.base64_decode(texto)` | Decodifica base64; falla si es inválido. Devuelve `bytes`. |
+| `crypto.random_bytes(n)` | `n` bytes aleatorios del sistema (máximo 1 MB por llamada). |
+| `crypto.constant_time_eq(a, b)` | Compara en tiempo constante. |
+
+```senion
+assert(crypto.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+assert(crypto.base64_decode("TWFu") == bytes("Man"))
+assert(len(crypto.random_bytes(16)) == 16)
+```
+
+Se usa el proveedor criptográfico puro de RustCrypto: no hay dependencias de OpenSSL ni de una biblioteca C externa.
 
 ## Texto
 
@@ -421,7 +445,7 @@ Espacio `os`:
 
 ## HTTP cliente
 
-Requiere `curl` en `PATH`. HTTPS lo gestiona curl; Senion no incluye una pila TLS.
+Requiere `curl` en `PATH`. HTTPS lo gestiona curl. Para no depender de `curl`, usa el cliente nativo [`fetch`](#http-nativo-fetch).
 
 | Función | Descripción |
 | --- | --- |
@@ -469,6 +493,61 @@ when respuesta.ok then
     datos := json.parse(respuesta.body)
     echo(datos.full_name)
 end
+```
+
+## HTTP nativo (`fetch`)
+
+Cliente HTTP/1.1 sin procesos externos: abre el socket, negocia TLS con `rustls` y el proveedor puro de RustCrypto, y valida los certificados con las raíces de `webpki-roots`. La respuesta tiene la misma forma que `http.*` y añade `body_bytes` (cuerpo original) y `url` (URL final tras redirecciones).
+
+| Función | Descripción |
+| --- | --- |
+| `fetch.request(método, url, opciones?)` | Petición genérica. |
+| `fetch.get(url, opciones?)` / `fetch.delete` / `fetch.head` | Métodos sin cuerpo. |
+| `fetch.post(url, cuerpo, opciones?)` | POST; el cuerpo puede ser texto o bytes. |
+| `fetch.put` / `fetch.patch` | Igual que `post` con otro método. |
+| `fetch.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
+| `fetch.post_json(url, valor, opciones?)` | POST JSON y parsea la respuesta. |
+
+Opciones: `{headers: {}, query: {}, timeout: segundos}`. `timeout` (30 s por defecto) limita la conexión y cada lectura o escritura. Se siguen hasta 5 redirecciones; `303` y `302/301` sobre `POST` cambian a `GET`. El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`.
+
+```senion
+respuesta := fetch.get("https://api.github.com/zen", {
+    headers: {Accept: "text/plain"},
+    timeout: 15
+})
+assert(type_of(respuesta.body_bytes) == "bytes")
+
+when respuesta.ok then
+    echo(respuesta.body)
+end
+```
+
+Si la conexión, el DNS o el TLS fallan antes de obtener respuesta, devuelve `{status: 0, ok: false, error: "..."}` en lugar de lanzar una excepción.
+
+## WebSocket (`ws`)
+
+Cliente RFC 6455. `ws://` usa TCP directo; `wss://` usa el mismo TLS que `fetch`. Cada conexión devuelve un identificador entero que se usa en el resto de llamadas.
+
+| Función | Descripción |
+| --- | --- |
+| `ws.connect(url, timeout?)` | Abre la conexión y devuelve un identificador. `timeout` en segundos (30 por defecto). |
+| `ws.send(id, texto)` | Envía un mensaje de texto. |
+| `ws.send_bytes(id, bytes)` | Envía un mensaje binario. |
+| `ws.recv(id)` | Lee el siguiente mensaje, o `nil` si vence el tiempo de espera. |
+| `ws.ping(id, payload?)` | Envía un ping (máximo 125 bytes). |
+| `ws.close(id, código?, motivo?)` | Cierra la conexión. |
+| `ws.is_open(id)` | `true` mientras se pueda escribir. |
+
+`ws.recv` devuelve un mapa con `type` (`"text"`, `"binary"`, `"ping"`, `"pong"` o `"close"`) y, según el caso, `text`, `bytes` y `code`.
+
+```senion no-check
+id := ws.connect("wss://example.com/socket")
+ws.send(id, "hola")
+mensaje := ws.recv(id)
+when mensaje != nil then
+    echo(mensaje.type)
+end
+ws.close(id, 1000)
 ```
 
 ## Servidor web
@@ -555,6 +634,8 @@ echo(url.parse_query("a=1&b=hola+mundo"))
 - Los floats son de 64 bits; `int()` rechaza NaN e infinito.
 - La profundidad máxima de llamadas es aproximadamente 700.
 - El servidor HTTP no soporta TLS, HTTP/2 ni WebSockets; las respuestas se materializan antes de escribirse, sin streaming chunked.
-- `http.*` y `sen add` dependen de programas externos (`curl`, `git`).
+- `http.*` y `sen add` dependen de programas externos (`curl`, `git`); `fetch` y `ws` son nativos y no necesitan ninguno.
+- `fetch` no negocia compresión (`Accept-Encoding`); si el servidor comprime igualmente, el cuerpo llega tal cual.
+- `ws.recv` es bloqueante y devuelve `nil` al vencer el `timeout` de la conexión.
 - Los mapas ordenan sus claves; no conservan el orden de inserción.
 - El texto y los bytes son inmutables; las listas y mapas son referencias mutables compartidas.

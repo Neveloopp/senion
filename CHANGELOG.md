@@ -2,6 +2,32 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.4] — 2026-12-13
+
+Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía, HTTP con TLS y WebSocket, más `use ... as`. Senion sigue sin declararse estable; quedan los ciclos formados solo por listas o mapas y la validación de `sen upgrade` contra una release real.
+
+### Añadido
+
+- Espacio `crypto`: `sha1`, `sha256`, `sha512`, `hmac_sha256`, `hmac_sha512`, `base64_encode`, `base64_decode`, `random_bytes` y `constant_time_eq`, con el proveedor puro de RustCrypto.
+- Espacio `fetch`: cliente HTTP/1.1 nativo (`request`, `get`, `post`, `put`, `patch`, `delete`, `head`, `get_json`, `post_json`) con TLS `rustls`, raíces `webpki-roots`, redirecciones y cuerpos binarios; no depende de `curl`.
+- Espacio `ws`: cliente WebSocket (`connect`, `send`, `send_bytes`, `recv`, `ping`, `close`, `is_open`) sobre TCP o TLS.
+- `use nombre as alias` para abreviar espacios integrados; equivale a una asignación global.
+- `tools/test_ws.py`: servidor de eco WebSocket en Python y regresión del cliente, integrada en Makefile y CI.
+- `tools/test_http.py` cubre también `fetch` contra el servidor local.
+- Pruebas `tests/crypto.test.sen` y `tests/nsalias.test.sen`.
+
+### Cambiado
+
+- El binario incluye TLS y criptografía sin compilador de C: `rustls` con `rustls-rustcrypto`, `tungstenite`, `sha1`, `sha2`, `hmac`, `base64`, `url`, `getrandom` y `webpki-roots`.
+- El servidor HTTP sigue sin TLS; como cliente, `fetch` y `ws` sí lo ofrecen (`https`/`wss`).
+- El binario estático pasa de ~1,7 MB a ~3,6 MB; el arranque y la memoria de «hola mundo» se mantienen (≈1,3 ms y ≈1,8 MB).
+
+### Pendiente
+
+- Ciclos formados únicamente por listas o mapas, sin un entorno de cierre que los ancle.
+- `export` y espacios de nombres para módulos de archivo (`use ... as` solo abarca nombres globales).
+- Probar contra una release real `sen upgrade`, `install.ps1` y el job de Android.
+
 ## [1.0.0-beta.3] — 2026-12-13
 
 Tercera beta pública. **F6 queda cerrado**: Senion ya trabaja con datos binarios, descargas por streaming y `multipart/form-data`. Sigue sin declararse estable: faltan los módulos nativos de la sección C y los ciclos formados solo por listas o mapas.

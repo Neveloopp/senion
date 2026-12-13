@@ -1,6 +1,6 @@
 # Documentación de Senion
 
-Bienvenido a la documentación de **Senion 1.0.0-beta.3**, un lenguaje de scripting pequeño y orientado a pipelines para bots, APIs y automatización.
+Bienvenido a la documentación de **Senion 1.0.0-beta.4**, un lenguaje de scripting pequeño y orientado a pipelines para bots, APIs y automatización.
 
 Esta carpeta usa rutas del repositorio (`docs/...`, `src/...`, `examples/...`). Si descargaste el zip de distribución y lo descomprimiste, esas rutas están dentro de la carpeta `senion/`; no son rutas internas de un archivo comprimido. Puedes leer los documentos directamente en GitHub o en tu editor.
 
@@ -40,7 +40,7 @@ arquitectura → pruebas → CONTRIBUTING.md
 
 ## Estado y compatibilidad
 
-- Versión del lenguaje: `1.0.0-beta.3` (beta, no estable).
+- Versión del lenguaje: `1.0.0-beta.4` (beta, no estable).
 - Extensión de código: `.sen`.
 - Artefactos: solo el texto `.sen`; sin `.senc`, cachés ni formatos binarios.
 - Binario: `sen`, sin dependencias en tiempo de ejecución.

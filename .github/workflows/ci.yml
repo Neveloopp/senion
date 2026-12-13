@@ -68,6 +68,9 @@ jobs:
       - name: Binary HTTP and multipart
         run: python3 tools/test_http.py ./target/release/sen
 
+      - name: Native WebSocket client
+        run: python3 tools/test_ws.py ./target/release/sen
+
       - name: Run examples
         run: |
           ./target/release/sen run examples/hello.sen

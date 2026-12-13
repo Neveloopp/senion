@@ -9,14 +9,17 @@ pub mod builtins;
 pub mod bytecode;
 pub mod compiler;
 pub mod diag;
+pub mod fetch;
 pub mod json;
 pub mod lexer;
 pub mod loader;
 pub mod net;
 pub mod parser;
 pub mod pkg;
+pub mod tls;
 pub mod value;
 pub mod vm;
+pub mod ws;
 
 /// Version reported by the CLI and the REPL.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

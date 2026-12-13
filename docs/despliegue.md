@@ -6,8 +6,8 @@ Senion está pensado para servicios pequeños: un webhook de WhatsApp, un bot de
 
 - El servidor HTTP (`web.serve`) lee peticiones en hilos de trabajo, pero ejecuta los handlers de uno en uno en la VM.
 - Los bots por polling ejecutan un bucle infinito con `while true` y `sleep`.
-- No hay HTTPS, HTTP/2 ni WebSockets en la biblioteca estándar. Sí hay cuerpos binarios y `multipart/form-data`.
-- Para producción, coloca el proceso detrás de un proxy inverso que gestione TLS y límites.
+- Como cliente, `fetch.*` y `ws.*` son nativos e incluyen TLS (`https`/`wss`) sin `curl`. El servidor sigue sin TLS ni HTTP/2; sí admite cuerpos binarios y `multipart/form-data`.
+- Para producción, coloca el servidor detrás de un proxy inverso que gestione TLS y límites.
 - El binario `sen` no necesita runtime; los binarios publicados son estáticos donde la plataforma lo permite.
 
 ## Estructura recomendada

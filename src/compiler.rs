@@ -251,7 +251,7 @@ impl Compiler {
                     ctx.emit(Op::Lit(Const::Nil), pos);
                 }
             }
-            StmtKind::Use(path) => {
+            StmtKind::Use { path, .. } => {
                 return Err(Diagnostic::error(
                     format!("module `{path}` was not loaded before compilation"),
                     stmt.pos,

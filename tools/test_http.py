@@ -19,6 +19,9 @@ handler := fn(req)
     when req.path == "/echo" then
         return web.bytes(req.body_bytes)
     end
+    when req.path == "/json" then
+        return web.json({saludo: "hola", n: 42})
+    end
     when req.path == "/upload" then
         file := req.files.archivo ?? {}
         return web.json({
@@ -69,6 +72,23 @@ static := http.get_bytes("http://127.0.0.1:@STATIC_PORT@/x.bin")
 assert(static.ok)
 assert(static.body == bytes([0, 1, 255, 16]))
 assert(static.headers["content-type"] == "application/octet-stream")
+
+fr := fetch.get(url + "/bytes")
+assert(fr.ok)
+assert(fr.body_bytes == bytes([0, 255, 10]))
+assert(fr.url == url + "/bytes")
+
+fp := fetch.post(url + "/echo", "hola")
+assert(fp.ok)
+assert(fp.body == "hola")
+
+fj := fetch.get_json(url + "/json")
+assert(fj.saludo == "hola")
+assert(fj.n == 42)
+
+fmiss := fetch.get(url + "/no-existe")
+assert(fmiss.status == 404)
+assert(fmiss.ok == false)
 '''
 
 

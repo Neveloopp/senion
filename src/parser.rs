@@ -470,6 +470,10 @@ impl Parser {
         let pos = self.pos();
         self.bump();
         let path = match self.kind().clone() {
+            TokenKind::Ident(name) => {
+                self.bump();
+                name
+            }
             TokenKind::RawText(s) => {
                 self.bump();
                 s
@@ -500,8 +504,26 @@ impl Parser {
         if path.is_empty() {
             return Err(Diagnostic::error("module path cannot be empty", pos));
         }
+        let alias = match self.kind().clone() {
+            TokenKind::Ident(name) if name == "as" => {
+                self.bump();
+                match self.kind().clone() {
+                    TokenKind::Ident(alias) => {
+                        self.bump();
+                        Some(alias)
+                    }
+                    _ => {
+                        return Err(self.error(format!(
+                            "expected a name after `as`, found {}",
+                            self.kind().describe()
+                        )))
+                    }
+                }
+            }
+            _ => None,
+        };
         Ok(Stmt {
-            kind: StmtKind::Use(path),
+            kind: StmtKind::Use { path, alias },
             pos,
         })
     }

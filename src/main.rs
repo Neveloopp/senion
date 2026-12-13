@@ -717,6 +717,7 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
         "  curl             {}",
         tool_version("curl", &["--version"])
     );
+    println!("  tls              rustls (native, no curl)");
     #[cfg(windows)]
     println!("  shell            {}", tool_version("cmd", &["/C", "ver"]));
     #[cfg(not(windows))]
@@ -760,7 +761,7 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
         println!("\nNote: install git to use GitHub packages (sen add / sen install).");
     }
     if which("curl").is_none() {
-        println!("\nNote: install curl to use http.* and web search.");
+        println!("\nNote: install curl to use http.*; `fetch` and `ws` work without it.");
     }
     Ok(0)
 }
