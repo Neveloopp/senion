@@ -27,6 +27,18 @@ jobs:
       - name: Build
         run: cargo build --release
 
+      - name: Binary size
+        shell: bash
+        run: |
+          for binary in target/release/sen target/release/sen.exe; do
+            if [ -f "$binary" ]; then
+              bytes=$(wc -c < "$binary")
+              printf '%s: %s bytes (' "$binary" "$bytes"
+              awk -v b="$bytes" 'BEGIN { printf "%.2f MiB", b/1048576 }'
+              printf ')\n'
+            fi
+          done
+
       - name: Unit tests
         run: cargo test
 
@@ -70,6 +82,9 @@ jobs:
 
       - name: Native WebSocket client
         run: python3 tools/test_ws.py ./target/release/sen
+
+      - name: Benchmarks
+        run: python3 tools/bench.py ./target/release/sen
 
       - name: Run examples
         run: |

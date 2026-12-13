@@ -140,6 +140,19 @@ jobs:
           cp ../install.sh ../install.ps1 .
           ls -lh
 
+      - name: Sizes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          : > SIZES.txt
+          for file in senion-*.tar.gz senion-*.zip; do
+            bytes=$(wc -c < "$file")
+            printf '%s  %s bytes  %.2f MiB\n' "$file" "$bytes" \
+              "$(awk -v b="$bytes" 'BEGIN { print b/1048576 }')" >> SIZES.txt
+          done
+          cat SIZES.txt
+
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}

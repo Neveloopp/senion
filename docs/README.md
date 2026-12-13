@@ -20,6 +20,7 @@ Esta carpeta usa rutas del repositorio (`docs/...`, `src/...`, `examples/...`). 
 | [CLI](cli.md) | `run`, `-e`, `-`, `check`, `test`, `repl`, proyectos y paquetes. |
 | [Paquetes y GitHub](paquetes.md) | Publicar, instalar y resolver paquetes con `sen_modules/`. |
 | [Pruebas](pruebas.md) | `test()`, `assert`, descubrimiento y CI. |
+| [Rendimiento](rendimiento.md) | Objetivos, cómo medir y qué vigila la CI. |
 | [Arquitectura](arquitectura.md) | Lexer, parser, compilador, bytecode, VM y decisiones de diseño. |
 | [Despliegue](despliegue.md) | systemd, proxy inverso, Docker, bots y APIs en producción. |
 | [Marca](../assets/README.md) | Logotipo, iconos, colores y uso. |

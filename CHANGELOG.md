@@ -15,6 +15,9 @@ Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía
 - `tools/test_ws.py`: servidor de eco WebSocket en Python y regresión del cliente, integrada en Makefile y CI.
 - `tools/test_http.py` cubre también `fetch` contra el servidor local.
 - Pruebas `tests/crypto.test.sen` y `tests/nsalias.test.sen`.
+- `tools/bench.py` y `make bench`: miden arranque, memoria, `fib(30)`, bucle de 10M, 200.000 mapas y tamaño del binario, con comparación contra CPython.
+- Página [`docs/rendimiento.md`](docs/rendimiento.md) con objetivos, método y resultados.
+- La CI imprime el tamaño del binario en cada sistema y ejecuta los benchmarks en Linux; las releases publican un `SIZES.txt`.
 
 ### Cambiado
 

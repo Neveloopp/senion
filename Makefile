@@ -5,7 +5,7 @@ VERSION := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p
 SEN ?= ./target/release/sen
 MUSL_TARGET ?= x86_64-unknown-linux-musl
 
-.PHONY: all build release static test check examples dist install clean fmt help
+.PHONY: all build release static test check examples bench dist install clean fmt help
 
 all: build
 
@@ -33,6 +33,10 @@ test: release
 ## check: comprobación estática del código y los ejemplos
 check: release
 	$(SEN) check examples
+
+## bench: arranque, memoria y velocidad contra los presupuestos
+bench: release
+	python3 tools/bench.py $(SEN)
 
 ## examples: alias de check
 examples: check

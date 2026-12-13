@@ -274,6 +274,7 @@ Un `try/except`, un planificador o un `await` no existen por diseño; el objetiv
 - `tests/*.test.sen`: pruebas del lenguaje y la biblioteca.
 - `cargo test`: pruebas unitarias de lexer, parser, bytecode, valores, JSON y utilidades.
 - `examples/`: programas ejecutables que también se usan como smoke tests (`sen check examples`).
+- `tools/bench.py`: presupuestos de arranque, memoria y velocidad (ver [`rendimiento.md`](rendimiento.md)).
 
 ## Cómo añadir una función nativa
 

@@ -216,6 +216,7 @@ El servidor HTTP acepta conexiones y lee peticiones en hilos de trabajo, pero ej
 - [Paquetes y GitHub](docs/paquetes.md)
 - [CLI y herramientas](docs/cli.md)
 - [Pruebas](docs/pruebas.md)
+- [Rendimiento](docs/rendimiento.md)
 - [Arquitectura interna](docs/arquitectura.md)
 - [Despliegue de APIs y bots](docs/despliegue.md)
 - [Guía de marca](assets/README.md)
