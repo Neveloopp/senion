@@ -1,0 +1,97 @@
+# Progreso de la auditoría de Senion 1.0.0-beta.5
+
+## Instrucciones permanentes
+
+> Copiadas tal cual del informe de auditoría. Un modelo que continúe tras un
+> reinicio de contexto debe leerlas antes de tocar nada.
+
+### Regla 1 — No te detengas hasta terminar
+
+- **No pares de trabajar hasta que todos los hallazgos y todas las puertas de la sección 8 estén completados, probados y publicados.** No cierres el turno con «quedan algunos pendientes», «lo siguiente sería…» ni «¿quieres que continúe?». Si queda algo, continúa con ello.
+- Solo puedes detenerte para pedir una decisión si es **imposible** continuar sin ella (por ejemplo, una credencial que no tienes). En ese caso, déjalo escrito en el registro de progreso y sigue con todo lo que no dependa de esa decisión.
+- No des por resuelto un hallazgo porque «ya pasa la prueba»: cada uno exige su reproducción original fallando antes y pasando después.
+
+### Regla 2 — Guarda estas instrucciones y el progreso en archivos, no en tu memoria
+
+1. **Antes de empezar**, copia esta sección de instrucciones tal cual a `docs/PROGRESO.md` y haz commit. Si ya existe, léelo primero y continúa desde donde quedó.
+2. **Al arrancar cada sesión o tras cada reinicio de contexto**, lee `docs/PROGRESO.md`, el informe, y ejecuta `git log --oneline -20` y `git status`.
+3. Mantén una tabla con **una fila por hallazgo y por puerta** con: ID · estado · commit · prueba · notas.
+4. **Actualiza `docs/PROGRESO.md` y haz commit después de cada tarea completada.**
+5. Al empezar una tarea márcala `en curso`; al terminarla, `completado` con el hash.
+
+### Regla 3 — Trabaja por pasos y por tareas
+
+- Una tarea = un cambio + su prueba + su commit.
+- Orden: el «Orden sugerido» de la sección 8. Primero B-01, luego seguridad, bugs, rendimiento, lenguaje y herramientas.
+- Cada tarea termina con: prueba nueva que falla antes y pasa después, `cargo test`, `sen test`, `tools/check_docs.py` y los scripts de `tools/` en verde.
+- No mezcles tareas en un mismo commit.
+
+### Regla 4 — Listo para producción, sin cabos sueltos
+
+- Cero hallazgos abiertos o justificación aprobada por el usuario.
+- Todas las puertas de la sección 8 cumplidas con evidencia.
+- Sin `TODO`/`FIXME`/`unimplemented!`/`todo!`/`#[ignore]` ni `no-check` sin justificar.
+- Documentación coherente con el código (D-01, D-02).
+- CI verde en Linux, macOS, Windows y Termux/Android, con benchmarks por perfil.
+- Release verificada de verdad (firma, SHA-256, `install.sh`, `install.ps1`, `sen upgrade`).
+- Mensajes de commit y release con saltos de línea reales (D-03).
+
+### Regla 5 — Cómo dar por terminado el trabajo
+
+Solo se declara terminado cuando, en la misma sesión: (1) todas las filas están en `completado` o justificadas; (2) `grep` de deuda no devuelve nada relevante; (3) las reproducciones se ejecutan de nuevo y pasan; (4) el recorrido completo no encuentra nada abierto; (5) hay resumen final con fecha, versión y evidencias.
+
+## Tabla de estado
+
+| ID | Sev. | Estado | Commit | Prueba | Notas |
+| --- | --- | --- | --- | --- | --- |
+| B-01 | Crítico | completado | (ver abajo) | `tests/cycles.test.sen` + `tools/test_fet` no; ver P-02/tools | Colector correcto o desactivado |
+| B-02 | Media | completado | | `tools/test_http.py` | 404 en recorrido de ruta |
+| B-03 | Media | completado | | `tools/test_http.py` | chunked de entrada |
+| B-04 | Media | completado | | `tests/core.test.sen` | BOM UTF-8 |
+| B-05 | Media | justificado | | docs | for/while: documentado por diseño |
+| B-06 | Baja | completado | | `tools/test_http.py` | Content-Length negativo → 400 |
+| B-07 | Baja | completado | | `tools/test_http.py` | URL absoluta en la petición |
+| B-08 | Baja | justificado | | docs | escapes desconocidos literales |
+| B-09 | Baja | completado | | `tests/core.test.sen` | `x := 1; x := 2` avisa/error |
+| B-10 | Baja | pendiente | | — | E/S bloqueante (decisión de diseño) |
+| B-11 | Baja | completado | | `tools/test_fetch.py` | Set-Cookie múltiple |
+| B-12 | Baja | completado | | `tests/core.test.sen` | profundidad de recursión |
+| S-01 | Media | pendiente | | — | lockfile/verificación de paquetes |
+| S-02 | Media | pendiente | | — | firma de releases |
+| S-03 | Media | justificado | | docs | proveedor TLS (decisión) |
+| S-04 | Media | completado | | `tools/test_http.py` | request smuggling |
+| S-05 | Baja | completado | | `tools/test_http.py` | symlinks en estáticos |
+| S-06 | Baja | completado | | `tools/test_http.py` | temporales de `http.*` |
+| S-07 | Baja | completado | | `tools/test_fetch.py` | `NO_PROXY=*` |
+| S-08 | Baja | completado | | `tools/test_fetch.py` | plazo cubre el cuerpo |
+| S-09 | Baja | completado | | (medido) | cuerpos grandes sin triple copia |
+| L-01 | — | pendiente | | — | operadores bit a bit |
+| L-02 | — | pendiente | | — | time.format/zona |
+| L-03 | — | pendiente | | — | regex |
+| L-04 | — | pendiente | | — | format/interpolación |
+| L-05 | — | pendiente | | — | export/espacios de nombres |
+| L-06 | — | pendiente | | — | `?.()` |
+| L-07 | — | pendiente | | — | enteros grandes |
+| L-08 | — | pendiente | | — | errores estructurados |
+| L-09 | — | justificado | | docs | sin concurrencia (decisión) |
+| L-10 | — | pendiente | | — | estáticos componibles |
+| L-11 | — | pendiente | | — | keep-alive/servidor TLS |
+| P-01 | — | completado | beta.5 | `tools/bench.py` | mapa híbrido |
+| P-02 | — | en curso | | `tools/bench.py` | cierres 2,2× más lentos |
+| P-03 | — | en curso | | `tools/bench.py` | bucle en función 4,3× Python |
+| P-04 | — | en curso | | `tools/bench.py` | gate de rendimiento por perfil |
+| D-01 | — | pendiente | | CHANGELOG | B-01 en pendientes |
+| D-02 | — | pendiente | | CHANGELOG | corregir la afirmación |
+| D-03 | — | pendiente | | — | `\n` en commits |
+| D-04 | — | pendiente | | tests | cubrir cierres en nativas |
+| G-FUZZ | Puerta | pendiente | | — | fuzzing |
+| G-UNSAFE | Puerta | pendiente | | — | unsafe/audit/deny |
+| G-LOCK | Puerta | pendiente | | — | lockfile + firma |
+| G-ESTAB | Puerta | pendiente | | — | política de estabilidad |
+| G-ESPEC | Puerta | pendiente | | — | especificación + conformidad |
+| G-PERF | Puerta | pendiente | | — | gate de rendimiento |
+| G-RELEASE | Puerta | pendiente | | — | release verificada |
+
+## Registro
+
+- (fecha) Arranque: creado este archivo con las instrucciones permanentes.
