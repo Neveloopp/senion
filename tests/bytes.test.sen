@@ -1,0 +1,61 @@
+test("bytes: construcción, longitud e índices", fn()
+    datos := bytes([0, 255, 10])
+    assert(type_of(datos) == "bytes")
+    assert(len(datos) == 3)
+    assert(datos[0] == 0)
+    assert(datos[1] == 255)
+    assert(datos[-1] == 10)
+    assert(datos[0..2] == bytes([0, 255]))
+    assert(bytes("hola") == bytes([104, 111, 108, 97]))
+    assert(bytes(datos) == datos)
+end)
+
+test("bytes: iteración y pertenencia", fn()
+    datos := bytes([1, 2, 3, 2])
+    total := 0
+    for byte in datos do
+        total += byte
+    end
+    assert(total == 8)
+    assert(2 in datos)
+    assert(9 in datos == false)
+    assert(bytes([2, 3]) in datos)
+    assert(bytes([3, 1]) in datos == false)
+end)
+
+test("bytes: concatenación, repetición y orden", fn()
+    a := bytes("ab")
+    b := bytes("cd")
+    assert(a + b == bytes("abcd"))
+    assert(a * 2 == bytes("abab"))
+    assert(a < b)
+    assert(a != b)
+    assert(a == bytes("ab"))
+end)
+
+test("bytes: hex, texto y errores", fn()
+    datos := bytes([0, 15, 255])
+    assert(bin.to_hex(datos) == "000fff")
+    assert(bin.from_hex("00 0f ff") == datos)
+    assert(bin.to_text(bytes("ñ")) == "ñ")
+    assert(bin.from_text("ñ") == bytes([195, 177]))
+
+    invalido := attempt(fn()
+        return bin.to_text(bytes([255]))
+    end)
+    assert(invalido.ok == false)
+
+    inmutable := attempt(fn()
+        datos[0] = 1
+    end)
+    assert(inmutable.ok == false)
+end)
+
+test("bytes: archivos binarios", fn()
+    ruta := path.join(fs.temp_dir(), "senion-bytes-" + rand.token(8) + ".bin")
+    datos := bytes([0, 1, 127, 128, 255])
+    fs.write_bytes(ruta, datos)
+    assert(fs.size(ruta) == 5)
+    assert(fs.read_bytes(ruta) == datos)
+    fs.remove(ruta)
+end)

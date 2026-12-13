@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.2. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.3. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -49,6 +49,7 @@ No hay comentarios de bloque.
 | `int` | `42`, `-7`, `1_000_000` | Entero con signo de 64 bits. |
 | `float` | `3.14`, `1.5e3` | Punto flotante de 64 bits. |
 | `text` | `"hola"`, `'hola'` | Texto Unicode inmutable. |
+| `bytes` | `bytes([0, 255])` | Secuencia binaria inmutable. |
 | `list` | `[1, 2, 3]` | Secuencia mutable y compartida. |
 | `map` | `{nombre: "Ana"}` | Claves de texto; orden determinista. |
 | `range` | `1..5`, `1..=5` | Secuencia perezosa de enteros. |
@@ -222,7 +223,28 @@ echo(pad_left("7", 3, "0"))       # 007
 echo(text.slice("abcdef", 1, 4))   # bcd
 ```
 
-`len(texto)` cuenta caracteres Unicode, no bytes. Para bytes usa `text.bytes_len`.
+`len(texto)` cuenta caracteres Unicode, no bytes. Para la longitud UTF-8 de un texto usa `text.bytes_len`; para una secuencia binaria usa `len(bytes)`.
+
+## Bytes
+
+`bytes` es una secuencia inmutable de octetos. Se construye a partir de texto UTF-8, una lista de enteros entre 0 y 255, otros bytes o sin argumentos para obtener una secuencia vacía:
+
+```senion
+datos := bytes([0, 127, 128, 255])
+texto := bytes("hola")
+vacio := bytes()
+
+assert(len(datos) == 4)
+assert(datos[0] == 0)
+assert(datos[-1] == 255)
+assert(datos[0..2] == bytes([0, 127]))
+assert(bin.to_hex(datos) == "007f80ff")
+assert(bin.from_hex("007f80ff") == datos)
+```
+
+Los bytes se pueden iterar (cada elemento es un entero), concatenar con `+`, repetir con `*`, comparar y cortar con rangos. `numero in datos` busca un octeto y `otros_bytes in datos` busca una subsecuencia. No se puede asignar a un índice: como el texto, son inmutables.
+
+`bin.to_text(bytes)` decodifica UTF-8 y falla si la secuencia no es válida; `bin.from_text(texto)` realiza la conversión inversa. `str(bytes)` usa una decodificación UTF-8 con reemplazo, mientras que `show(bytes)`/`echo(bytes)` muestran `<bytes N>` para no volcar contenido binario a la terminal.
 
 ## Listas
 

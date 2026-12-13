@@ -1,6 +1,6 @@
 # Biblioteca estándar
 
-La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `web`, `url`).
+La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `web`, `url`).
 
 Convenciones de esta página:
 
@@ -17,12 +17,13 @@ Convenciones de esta página:
 | `print(...)` | Igual que `echo` pero sin salto de línea. |
 | `show(valor)` | Texto para el usuario. El texto de nivel superior no se entrecomilla. |
 | `inspect(valor)` | Representación estructural; el texto se entrecomilla. |
-| `type_of(valor)` / `typeof(valor)` | `nil`, `bool`, `int`, `float`, `text`, `list`, `map`, `range`, `fn` o `iterator`. |
+| `type_of(valor)` / `typeof(valor)` | `nil`, `bool`, `int`, `float`, `text`, `bytes`, `list`, `map`, `range`, `fn` o `iterator`. |
 | `str(valor)` | Convierte a texto. |
 | `int(valor)` | Convierte a entero; acepta texto, float, bool y enteros. |
 | `float(valor)` | Convierte a float. |
 | `bool(valor)` | Verdad de Senion. |
-| `len(valor)` | Longitud de texto (caracteres), lista, mapa o rango. |
+| `bytes(valor?)` | Bytes desde texto UTF-8, otra secuencia binaria o una lista de enteros 0–255; sin argumentos devuelve bytes vacíos. |
+| `len(valor)` | Longitud de texto (caracteres), bytes, lista, mapa o rango. |
 | `range(fin)` / `range(inicio, fin)` / `range(inicio, fin, paso)` | Rango exclusivo. |
 | `args()` | Argumentos del programa. |
 | `env(nombre, por_defecto?)` | Variable de entorno. |
@@ -50,6 +51,26 @@ end)
 echo(resultado.ok)           # false
 echo(resultado.error)        # division by zero
 ```
+
+## Bytes
+
+Espacio `bin`:
+
+| Función | Descripción |
+| --- | --- |
+| `bin.to_hex(bytes)` | Hexadecimal minúsculo. |
+| `bin.from_hex(texto)` | Decodifica hexadecimal; ignora espacios en blanco y exige un número par de dígitos. |
+| `bin.to_text(bytes)` | Decodifica UTF-8 o falla si no es válido. |
+| `bin.from_text(texto)` | Codifica texto como bytes UTF-8. |
+
+```senion
+datos := bytes([0, 15, 255])
+assert(bin.to_hex(datos) == "000fff")
+assert(bin.from_hex("00 0f ff") == datos)
+assert(bin.to_text(bytes("ñ")) == "ñ")
+```
+
+Los bytes admiten índices, cortes, iteración, igualdad, orden lexicográfico, concatenación con `+` y repetición con `*`. Son inmutables. `fs.read_bytes` devuelve este tipo y `fs.write_bytes` acepta bytes o una lista de enteros.
 
 ## Texto
 
@@ -271,8 +292,8 @@ Espacio `fs`:
 | `fs.copy(origen, destino)` / `fs.rename(origen, destino)` | Copia/mueve. |
 | `fs.size(ruta)` | Tamaño en bytes. |
 | `fs.modified_ms(ruta)` | Fecha de modificación en ms. |
-| `fs.read_bytes(ruta)` | Lista de enteros 0–255. |
-| `fs.write_bytes(ruta, bytes)` | Escribe bytes. |
+| `fs.read_bytes(ruta)` | Contenido como `bytes`. |
+| `fs.write_bytes(ruta, bytes)` | Escribe bytes; también acepta una lista de enteros 0–255. |
 | `fs.temp_dir()` / `fs.home()` / `fs.cwd()` | Directorios del sistema. |
 
 Globales: `read_file`, `write_file`, `append_file`, `file_exists`, `mkdir`, `mkdir_all`, `list_dir`, `remove_file`.
@@ -410,8 +431,14 @@ Requiere `curl` en `PATH`. HTTPS lo gestiona curl; Senion no incluye una pila TL
 | `http.put` / `http.patch` / `http.delete` | Otros métodos. |
 | `http.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
 | `http.post_json(url, valor, opciones?)` | Serializa el valor, añade `content-type: application/json` y parsea la respuesta. |
+| `http.get_bytes(url, opciones?)` | GET; devuelve `body` como `bytes`, sin decodificar UTF-8. |
+| `http.post_bytes(url, bytes, opciones?)` | POST binario; añade `application/octet-stream` si no se indica otro tipo y devuelve `body` como `bytes`. |
+| `http.download(url, ruta, opciones?)` | Descarga por streaming directamente a un archivo; devuelve `{status, ok, path, size, headers}`. |
+| `http.post_multipart(url, campos, archivos?, opciones?)` | POST `multipart/form-data` y respuesta de texto. |
 
-Opciones: `{headers: {}, query: {}, timeout: segundos, body: "..."}`. `body` se ignora en las funciones que reciben cuerpo explícito. `timeout` es el límite de `curl` (30 segundos por defecto), no el tiempo de espera del servidor remoto. En long polling, usa un valor mayor que el `timeout` de la URL; por ejemplo, `getUpdates?timeout=30` con `{timeout: 45}`.
+Opciones: `{headers: {}, query: {}, timeout: segundos, body: "..."}`. `body` también acepta `bytes` y se ignora en las funciones que reciben cuerpo explícito. `timeout` es el límite de `curl` (30 segundos por defecto), no el tiempo de espera del servidor remoto. En long polling, usa un valor mayor que el `timeout` de la URL; por ejemplo, `getUpdates?timeout=30` con `{timeout: 45}`.
+
+En `post_multipart`, `campos` es un mapa de valores de texto. Cada entrada de `archivos` puede ser directamente `bytes` (el nombre de archivo será el nombre del campo) o un mapa `{filename, content_type?, data}` / `{filename?, content_type?, path}`. Usa `nil` como tercer argumento si necesitas pasar opciones sin archivos. El cuerpo multipart tiene un límite de 64 MB. `http.download` deja que curl escriba el archivo por bloques, sin cargar la descarga completa en un valor de la VM.
 
 Respuesta de `http.get/post/...`:
 
@@ -451,6 +478,7 @@ end
 | `web.serve(puerto, handler, opciones?)` | Servidor HTTP. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). |
 | `web.serve_static(puerto, raíz, opciones?)` | Sirve archivos estáticos con `index.html`. |
 | `web.text(cuerpo, estado?, content_type?)` | Respuesta de texto. |
+| `web.bytes(bytes, estado?, content_type?)` | Respuesta binaria; `application/octet-stream` por defecto. |
 | `web.html(cuerpo, estado?)` | Respuesta HTML. |
 | `web.json(valor, estado?, pretty?)` | Respuesta JSON. |
 | `web.redirect(destino, estado?)` | Redirección, 302 por defecto. |
@@ -468,14 +496,20 @@ El handler recibe un mapa:
     query: {orden: "nombre"},
     query_string: "orden=nombre",
     headers: {accept: "*/*"},  # claves en minúsculas
-    body: ""
+    body: "",                 # UTF-8 con reemplazo
+    body_bytes: bytes(),      # cuerpo original, sin decodificar
+    form: {},                 # campos de multipart/form-data
+    files: {}                 # archivos de multipart/form-data
 }
 ```
 
+Cada archivo de `req.files` tiene la forma `{filename, content_type, size, data}`, donde `data` es `bytes`. El límite `max_body` también se aplica a los formularios multipart. Un multipart mal formado recibe `400` y no tumba el servidor.
+
 Puede devolver:
 
-- un mapa `{status, body, content_type, headers}`;
+- un mapa `{status, body, content_type, headers}`, con `body` de texto o `bytes`;
 - un texto (200, `text/plain`);
+- `bytes` (200, `application/octet-stream`);
 - `nil` (204);
 - un mapa normal sin esas claves, que se serializa como JSON 200.
 
@@ -498,7 +532,7 @@ web.serve(8080, fn(req)
 end, {host: "127.0.0.1", log: true})
 ```
 
-`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). Las conexiones se leen en hilos de trabajo, pero los handlers se ejecutan de uno en uno en la VM. No hay HTTPS ni WebSockets; para producción usa un proxy inverso.
+`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). Las conexiones se leen en hilos de trabajo, pero los handlers se ejecutan de uno en uno en la VM. `web.serve_static` conserva los bytes originales de los archivos, incluidas imágenes y otros binarios. No hay HTTPS ni WebSockets; para producción usa un proxy inverso.
 
 ## URLs
 
@@ -520,7 +554,7 @@ echo(url.parse_query("a=1&b=hola+mundo"))
 - Los enteros son de 64 bits; las operaciones comprueban desbordamiento.
 - Los floats son de 64 bits; `int()` rechaza NaN e infinito.
 - La profundidad máxima de llamadas es aproximadamente 700.
-- El servidor HTTP no soporta TLS, HTTP/2, WebSockets ni multipart.
+- El servidor HTTP no soporta TLS, HTTP/2 ni WebSockets; las respuestas se materializan antes de escribirse, sin streaming chunked.
 - `http.*` y `sen add` dependen de programas externos (`curl`, `git`).
 - Los mapas ordenan sus claves; no conservan el orden de inserción.
-- El texto es inmutable; las listas y mapas son referencias mutables compartidas.
+- El texto y los bytes son inmutables; las listas y mapas son referencias mutables compartidas.

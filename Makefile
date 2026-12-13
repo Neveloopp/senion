@@ -27,6 +27,7 @@ test: release
 	cargo test
 	$(SEN) test tests
 	python3 tools/check_docs.py . $(SEN)
+	python3 tools/test_http.py $(SEN)
 
 ## check: comprobación estática del código y los ejemplos
 check: release

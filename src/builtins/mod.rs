@@ -1,5 +1,6 @@
 use crate::vm::Vm;
 
+pub mod bin;
 pub mod collections;
 pub mod core;
 pub mod data;
@@ -15,6 +16,7 @@ pub fn install(vm: &mut Vm) {
     {
         let mut env = root.borrow_mut();
         core::install(&mut env.vars);
+        bin::install(&mut env.vars);
         collections::install(&mut env.vars);
         text::install(&mut env.vars);
         data::install(&mut env.vars);

@@ -2,6 +2,32 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.3] — 2026-12-13
+
+Tercera beta pública. **F6 queda cerrado**: Senion ya trabaja con datos binarios, descargas por streaming y `multipart/form-data`. Sigue sin declararse estable: faltan los módulos nativos de la sección C y los ciclos formados solo por listas o mapas.
+
+### Añadido
+
+- Tipo `bytes` inmutable sobre `Rc<[u8]>`, sin aumentar el tamaño de `Value`: construcción con `bytes()`, índices, cortes, iteración, pertenencia, comparación, concatenación y repetición.
+- Espacio `bin` con `to_hex`, `from_hex`, `to_text` y `from_text`; cinco pruebas nuevas en `tests/bytes.test.sen`.
+- Cliente HTTP binario: `http.get_bytes`, `http.post_bytes`, `http.download` (curl escribe el archivo por bloques) y `http.post_multipart`.
+- Peticiones del servidor con `body_bytes`, `form` y `files`; cada archivo incluye `{filename, content_type, size, data}`.
+- Respuestas binarias con `web.bytes` o devolviendo directamente `bytes`.
+- `tools/test_http.py`: regresión local de extremo a extremo para bytes, descarga, multipart y estáticos, integrada en Makefile y CI.
+- Pruebas Rust para multipart mal formado, archivos binarios y normalización de respuestas.
+
+### Cambiado
+
+- `fs.read_bytes` devuelve `bytes` en lugar de una lista de enteros. `fs.write_bytes` sigue aceptando tanto bytes como listas.
+- El servidor conserva el cuerpo como `Vec<u8>` y los archivos estáticos ya no pasan por una conversión UTF-8 con pérdida.
+- **F6:** resuelto con pruebas unitarias, de lenguaje y HTTP reales sobre loopback.
+
+### Pendiente
+
+- Módulos nativos `sen_fetch`, `sen_ws` y `sen_crypto`, incluido TLS con `rustls` y `webpki-roots`.
+- Ciclos formados únicamente por listas o mapas, sin un entorno de cierre que los ancle.
+- Probar contra una release real `sen upgrade`, `install.ps1` y el job de Android.
+
 ## [1.0.0-beta.2] — 2026-12-12
 
 Segunda beta pública. Sigue sin declararse estable: quedan pendientes **F6** (`bytes`, respuestas binarias, streaming y `multipart/form-data`), los módulos nativos de la sección C y los ciclos formados solo por listas o mapas. Esta entrega se centra en rendimiento, memoria y documentación.

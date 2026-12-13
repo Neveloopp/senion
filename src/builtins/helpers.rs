@@ -35,6 +35,16 @@ pub fn arity(args: &[Value], min: usize, max: usize, name: &str) -> VResult<()> 
     Ok(())
 }
 
+pub fn bytes_arg<'a>(args: &'a [Value], index: usize, name: &str) -> VResult<&'a [u8]> {
+    args.get(index).and_then(Value::as_bytes).ok_or_else(|| {
+        RuntimeError::new(format!(
+            "{name}: argument {} must be bytes, got {}",
+            index + 1,
+            args.get(index).map(Value::type_name).unwrap_or("nothing")
+        ))
+    })
+}
+
 pub fn text_arg(args: &[Value], index: usize, name: &str) -> VResult<String> {
     args.get(index)
         .and_then(Value::as_text)

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Local end-to-end smoke test for binary HTTP and multipart forms."""
+
+import pathlib
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+SERVER = r'''
+handler := fn(req)
+    when req.path == "/bytes" then
+        return web.bytes(bytes([0, 255, 10]), 200, "application/octet-stream")
+    end
+    when req.path == "/large" then
+        return web.bytes(bytes([0, 255, 10, 128]) * 50000)
+    end
+    when req.path == "/echo" then
+        return web.bytes(req.body_bytes)
+    end
+    when req.path == "/upload" then
+        file := req.files.archivo ?? {}
+        return web.json({
+            nombre: req.form.nombre ?? "",
+            filename: file.filename ?? "",
+            content_type: file.content_type ?? "",
+            size: file.size ?? 0,
+            hex: bin.to_hex(file.data ?? bytes())
+        })
+    end
+    return web.not_found()
+end
+web.serve(@PORT@, handler, {host: "127.0.0.1", log: false})
+'''
+
+CLIENT = r'''
+url := "http://127.0.0.1:@PORT@"
+r := http.get_bytes(url + "/bytes")
+assert(r.ok)
+assert(type_of(r.body) == "bytes")
+assert(bin.to_hex(r.body) == "00ff0a")
+
+sent := bytes([0, 128, 255, 65])
+echoed := http.post_bytes(url + "/echo", sent)
+assert(echoed.ok)
+assert(echoed.body == sent)
+
+ruta := path.join(fs.temp_dir(), "senion-download-" + rand.token(8) + ".bin")
+dl := http.download(url + "/large", ruta)
+assert(dl.ok)
+assert(dl.size == 200000)
+assert(dl.path == ruta)
+assert(fs.size(ruta) == 200000)
+assert(fs.read_bytes(ruta) == bytes([0, 255, 10, 128]) * 50000)
+fs.remove(ruta)
+
+up := http.post_multipart(url + "/upload", {nombre: "Ana"}, {
+    archivo: {filename: "saludo.bin", data: bytes([0, 1, 255])}
+})
+assert(up.ok)
+parsed := json.decode(up.body)
+assert(parsed.nombre == "Ana")
+assert(parsed.filename == "saludo.bin")
+assert(parsed.size == 3)
+assert(parsed.hex == "0001ff")
+
+static := http.get_bytes("http://127.0.0.1:@STATIC_PORT@/x.bin")
+assert(static.ok)
+assert(static.body == bytes([0, 1, 255, 16]))
+assert(static.headers["content-type"] == "application/octet-stream")
+'''
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_ready(process, port):
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"server exited with code {process.returncode}")
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.05)
+    raise RuntimeError("server did not start in time")
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=3)
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: tools/test_http.py /path/to/sen")
+    sen = str(pathlib.Path(sys.argv[1]).resolve())
+    port = free_port()
+    static_port = free_port()
+    with tempfile.TemporaryDirectory(prefix="senion-http-") as temp:
+        root = pathlib.Path(temp)
+        (root / "x.bin").write_bytes(bytes([0, 1, 255, 16]))
+        (root / "server.sen").write_text(SERVER.replace("@PORT@", str(port)))
+        (root / "static.sen").write_text(
+            f'web.serve_static({static_port}, "{root}", '
+            '{host: "127.0.0.1", log: false})\n'
+        )
+        (root / "client.sen").write_text(
+            CLIENT.replace("@PORT@", str(port)).replace("@STATIC_PORT@", str(static_port))
+        )
+        server = subprocess.Popen(
+            [sen, str(root / "server.sen")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        static = subprocess.Popen(
+            [sen, str(root / "static.sen")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            wait_ready(server, port)
+            wait_ready(static, static_port)
+            result = subprocess.run(
+                [sen, str(root / "client.sen")],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if result.returncode:
+                sys.stdout.write(result.stdout)
+                sys.stderr.write(result.stderr)
+                raise SystemExit(result.returncode)
+        finally:
+            stop(server)
+            stop(static)
+    print("HTTP binario, descarga y multipart: ok")
+
+
+if __name__ == "__main__":
+    main()

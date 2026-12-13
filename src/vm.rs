@@ -912,6 +912,7 @@ impl Vm {
                         Value::Text(text) => {
                             text.chars().nth(*index).map(|c| Value::text(c.to_string()))
                         }
+                        Value::Bytes(data) => data.get(*index).map(|byte| Value::Int(*byte as i64)),
                         _ => None,
                     };
                     match value {
@@ -1003,6 +1004,21 @@ impl Vm {
 
     fn index_value(&mut self, object: &Value, index: &Value) -> VResult<Value> {
         match object {
+            Value::Bytes(data) => match index {
+                Value::Int(n) => {
+                    let idx = resolve_index(*n, data.len())?;
+                    Ok(Value::Int(data[idx] as i64))
+                }
+                Value::Range(range) => {
+                    let indices = slice_indices(range, data.len())?;
+                    let out: Vec<u8> = indices.into_iter().map(|i| data[i]).collect();
+                    Ok(Value::bytes(out))
+                }
+                other => Err(RuntimeError::new(format!(
+                    "bytes indexes must be integers or ranges, not {}",
+                    other.type_name()
+                ))),
+            },
             Value::List(items) => match index {
                 Value::Int(n) => {
                     let items = items.borrow();
@@ -1086,6 +1102,7 @@ impl Vm {
                 Ok(())
             }
             Value::Text(_) => Err(RuntimeError::new("text values are immutable")),
+            Value::Bytes(_) => Err(RuntimeError::new("bytes values are immutable")),
             other => Err(RuntimeError::new(format!(
                 "cannot assign into a {}",
                 other.type_name()
@@ -1143,6 +1160,12 @@ impl Vm {
                         .map(|idx| Value::text(chars[idx].to_string()))
                         .unwrap_or(Value::Nil))
                 }
+                _ => self.index_value(object, index),
+            },
+            Value::Bytes(data) => match index {
+                Value::Int(n) => Ok(resolve_index(*n, data.len())
+                    .map(|idx| Value::Int(data[idx] as i64))
+                    .unwrap_or(Value::Nil)),
                 _ => self.index_value(object, index),
             },
             Value::Range(range) => match index {
@@ -1386,6 +1409,7 @@ fn slice_indices(range: &RangeValue, len: usize) -> VResult<Vec<usize>> {
 fn value_len(value: &Value) -> VResult<usize> {
     match value {
         Value::Text(text) => Ok(text.chars().count()),
+        Value::Bytes(data) => Ok(data.len()),
         Value::List(items) => Ok(items.borrow().len()),
         Value::Map(map) => Ok(map.borrow().len()),
         Value::Range(range) => Ok(range.len()),
@@ -1470,6 +1494,12 @@ fn add_values(left: Value, right: Value) -> VResult<Value> {
         (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a + b as f64)),
         (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
         (Value::Text(a), Value::Text(b)) => Ok(Value::text(format!("{a}{b}"))),
+        (Value::Bytes(a), Value::Bytes(b)) => {
+            let mut out = Vec::with_capacity(a.len() + b.len());
+            out.extend_from_slice(&a);
+            out.extend_from_slice(&b);
+            Ok(Value::bytes(out))
+        }
         (Value::List(a), Value::List(b)) => {
             let mut out = a.borrow().clone();
             out.extend(b.borrow().iter().cloned());
@@ -1505,6 +1535,17 @@ fn multiply_values(left: Value, right: Value) -> VResult<Value> {
                 return Err(RuntimeError::new("text repetition is too large"));
             }
             Ok(Value::text(text.repeat(count)))
+        }
+        (Value::Bytes(data), Value::Int(n)) | (Value::Int(n), Value::Bytes(data)) => {
+            let count = n.max(0) as usize;
+            if data.len().saturating_mul(count) > 64 * 1024 * 1024 {
+                return Err(RuntimeError::new("bytes repetition is too large"));
+            }
+            let mut out = Vec::with_capacity(data.len().saturating_mul(count));
+            for _ in 0..count {
+                out.extend_from_slice(&data);
+            }
+            Ok(Value::bytes(out))
         }
         (Value::List(items), Value::Int(n)) | (Value::Int(n), Value::List(items)) => {
             let count = n.max(0) as usize;
@@ -1636,6 +1677,21 @@ fn contains_value(container: Value, needle: Value) -> VResult<Value> {
                 .ok_or_else(|| RuntimeError::new("text membership tests need text on the left"))?;
             Ok(Value::Bool(text.contains(needle)))
         }
+        Value::Bytes(data) => match &needle {
+            Value::Int(byte) => Ok(Value::Bool(
+                (0..=255).contains(byte) && data.contains(&(*byte as u8)),
+            )),
+            Value::Bytes(needle) => Ok(Value::Bool(
+                needle.is_empty()
+                    || data
+                        .windows(needle.len())
+                        .any(|window| window == needle.as_ref()),
+            )),
+            other => Err(RuntimeError::new(format!(
+                "bytes membership tests need an integer or bytes, not {}",
+                other.type_name()
+            ))),
+        },
         Value::Range(range) => {
             let n = needle
                 .as_int()

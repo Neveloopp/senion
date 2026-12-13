@@ -46,11 +46,16 @@ pub fn install(vm: &mut Vm) {
         ("delete", http_delete),
         ("get_json", http_get_json),
         ("post_json", http_post_json),
+        ("get_bytes", http_get_bytes),
+        ("post_bytes", http_post_bytes),
+        ("download", http_download),
+        ("post_multipart", http_post_multipart),
     ]);
     let web = namespace(&[
         ("serve", web_serve),
         ("serve_static", web_serve_static),
         ("text", web_text),
+        ("bytes", web_bytes),
         ("html", web_html),
         ("json", web_json),
         ("redirect", web_redirect),
@@ -300,6 +305,211 @@ fn http_post(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     )
 }
 
+fn http_get_bytes(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 1, 2, "http.get_bytes")?;
+    let opts = options(args, 1);
+    request_bytes_impl(vm, "GET", text_arg(args, 0, "http.get_bytes")?, opts, None)
+}
+
+fn http_post_bytes(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, "http.post_bytes")?;
+    let body = match &args[1] {
+        Value::Bytes(data) => data.to_vec(),
+        Value::Text(text) => text.as_bytes().to_vec(),
+        other => {
+            return Err(RuntimeError::new(format!(
+                "http.post_bytes: second argument must be bytes or text, not {}",
+                other.type_name()
+            )))
+        }
+    };
+    let opts = options_with_content_type(args, 2, "application/octet-stream");
+    request_bytes_impl(
+        vm,
+        "POST",
+        text_arg(args, 0, "http.post_bytes")?,
+        opts,
+        Some(body),
+    )
+}
+
+fn http_download(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, "http.download")?;
+    let url = text_arg(args, 0, "http.download")?.to_string();
+    let path = std::path::PathBuf::from(text_arg(args, 1, "http.download")?);
+    let opts = options(args, 2);
+    perform_request(vm, "GET", &url, opts, None, ResponseKind::File(path))
+}
+
+fn http_post_multipart(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 4, "http.post_multipart")?;
+    let url = text_arg(args, 0, "http.post_multipart")?.to_string();
+    let fields = match &args[1] {
+        Value::Map(map) => Some(map.borrow().clone()),
+        _ => {
+            return Err(RuntimeError::new(
+                "http.post_multipart: fields must be a map",
+            ))
+        }
+    };
+    let files = match args.get(2) {
+        Some(Value::Map(map)) => Some(map.borrow().clone()),
+        Some(Value::Nil) | None => None,
+        Some(other) => {
+            return Err(RuntimeError::new(format!(
+                "http.post_multipart: files must be a map, not {}",
+                other.type_name()
+            )))
+        }
+    };
+    let boundary = format!("senion-{}-{}", std::process::id(), vm.random_u64());
+    let body = multipart_body(fields.as_ref(), files.as_ref(), &boundary)?;
+
+    let mut opts = options(args, 3)
+        .map(|map| map.borrow().clone())
+        .unwrap_or_default();
+    if !opts.contains_key("headers") {
+        opts.insert("headers".into(), Value::map(Map::new()));
+    }
+    if let Some(Value::Map(headers)) = opts.get("headers") {
+        headers.borrow_mut().insert(
+            "content-type".into(),
+            Value::text(format!("multipart/form-data; boundary={boundary}")),
+        );
+    }
+    perform_request(
+        vm,
+        "POST",
+        &url,
+        Some(Rc::new(RefCell::new(opts))),
+        Some(body),
+        ResponseKind::Text,
+    )
+}
+
+fn options_with_content_type(
+    args: &[Value],
+    index: usize,
+    content_type: &str,
+) -> Option<Rc<RefCell<Map>>> {
+    let mut opts = options(args, index)
+        .map(|map| map.borrow().clone())
+        .unwrap_or_default();
+    if !opts.contains_key("headers") {
+        opts.insert("headers".into(), Value::map(Map::new()));
+    }
+    if let Some(Value::Map(headers)) = opts.get("headers") {
+        let mut headers = headers.borrow_mut();
+        if !headers.contains_key("content-type") {
+            headers.insert("content-type".into(), Value::text(content_type));
+        }
+    }
+    Some(Rc::new(RefCell::new(opts)))
+}
+
+fn multipart_param(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn multipart_body(fields: Option<&Map>, files: Option<&Map>, boundary: &str) -> VResult<Vec<u8>> {
+    let mut body = Vec::new();
+    if let Some(fields) = fields {
+        for (name, value) in fields.iter() {
+            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"\r\n\r\n",
+                    multipart_param(name)
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(value.to_text().as_bytes());
+            body.extend_from_slice(b"\r\n");
+        }
+    }
+    if let Some(files) = files {
+        for (field, spec) in files.iter() {
+            let (filename, content_type, data) = match spec {
+                Value::Bytes(data) => (
+                    field.clone(),
+                    "application/octet-stream".to_string(),
+                    data.to_vec(),
+                ),
+                Value::Map(meta) => {
+                    let meta = meta.borrow();
+                    let filename = meta
+                        .get("filename")
+                        .and_then(Value::as_text)
+                        .unwrap_or(field)
+                        .to_string();
+                    let content_type = meta
+                        .get("content_type")
+                        .and_then(Value::as_text)
+                        .unwrap_or("application/octet-stream")
+                        .to_string();
+                    let data = if let Some(data) = meta.get("data") {
+                        match data {
+                            Value::Bytes(data) => data.to_vec(),
+                            Value::Text(text) => text.as_bytes().to_vec(),
+                            other => {
+                                return Err(RuntimeError::new(format!(
+                                    "http.post_multipart: file `{field}` data must be bytes or text, not {}",
+                                    other.type_name()
+                                )))
+                            }
+                        }
+                    } else if let Some(path) = meta.get("path").and_then(Value::as_text) {
+                        std::fs::read(path).map_err(|error| {
+                            RuntimeError::new(format!(
+                                "http.post_multipart: could not read `{path}`: {error}"
+                            ))
+                        })?
+                    } else {
+                        return Err(RuntimeError::new(format!(
+                            "http.post_multipart: file `{field}` needs `data` or `path`"
+                        )));
+                    };
+                    (filename, content_type, data)
+                }
+                other => {
+                    return Err(RuntimeError::new(format!(
+                        "http.post_multipart: file `{field}` must be bytes or a map, not {}",
+                        other.type_name()
+                    )))
+                }
+            };
+            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+            body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\n",
+                    multipart_param(field),
+                    multipart_param(&filename)
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(format!("Content-Type: {content_type}\r\n\r\n").as_bytes());
+            body.extend_from_slice(&data);
+            body.extend_from_slice(b"\r\n");
+        }
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    if body.len() > 64 * 1024 * 1024 {
+        return Err(RuntimeError::new(
+            "http.post_multipart: multipart body is too large (limit 64 MB)",
+        ));
+    }
+    Ok(body)
+}
+
 fn http_get_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 2, "http.get_json")?;
     let opts = options(args, 1);
@@ -365,12 +575,46 @@ fn json_body(response: Value, function: &str) -> VResult<Value> {
     })
 }
 
+enum ResponseKind {
+    Text,
+    Bytes,
+    File(std::path::PathBuf),
+}
+
 fn request_impl(
     vm: &mut Vm,
     method: &str,
     url: &str,
     opts: Option<Rc<RefCell<Map>>>,
     override_body: Option<String>,
+) -> VResult<Value> {
+    perform_request(
+        vm,
+        method,
+        url,
+        opts,
+        override_body.map(String::into_bytes),
+        ResponseKind::Text,
+    )
+}
+
+fn request_bytes_impl(
+    vm: &mut Vm,
+    method: &str,
+    url: &str,
+    opts: Option<Rc<RefCell<Map>>>,
+    override_body: Option<Vec<u8>>,
+) -> VResult<Value> {
+    perform_request(vm, method, url, opts, override_body, ResponseKind::Bytes)
+}
+
+fn perform_request(
+    vm: &mut Vm,
+    method: &str,
+    url: &str,
+    opts: Option<Rc<RefCell<Map>>>,
+    override_body: Option<Vec<u8>>,
+    kind: ResponseKind,
 ) -> VResult<Value> {
     let opts_map = opts
         .as_ref()
@@ -393,7 +637,12 @@ fn request_impl(
         .and_then(Value::as_int)
         .unwrap_or(30)
         .max(1);
-    let body = override_body.or_else(|| opts_map.get("body").map(|v| v.to_text()));
+    let body = override_body.or_else(|| {
+        opts_map.get("body").map(|value| match value {
+            Value::Bytes(data) => data.to_vec(),
+            other => other.to_text().into_bytes(),
+        })
+    });
     let headers = match opts_map.get("headers") {
         Some(Value::Map(map)) => map.clone(),
         _ => Rc::new(RefCell::new(Map::new())),
@@ -402,7 +651,11 @@ fn request_impl(
     let token = vm.random_u64();
     let base = std::env::temp_dir().join(format!("senion-http-{}-{token}", std::process::id()));
     let header_path = base.with_extension("headers");
-    let body_path = base.with_extension("body");
+    let capture = !matches!(kind, ResponseKind::File(_));
+    let body_path = match &kind {
+        ResponseKind::File(path) => path.clone(),
+        _ => base.with_extension("body"),
+    };
     let config_path = base.with_extension("curlrc");
 
     // URL and headers may contain tokens. Put them in a private config file
@@ -486,7 +739,7 @@ fn request_impl(
     };
     if let Some(body) = body {
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(body.as_bytes()).map_err(|e| {
+            stdin.write_all(&body).map_err(|e| {
                 RuntimeError::new(format!("http: failed to write request body: {e}"))
             })?;
         }
@@ -495,22 +748,37 @@ fn request_impl(
         .wait_with_output()
         .map_err(|e| RuntimeError::new(format!("http: curl failed: {e}")))?;
     let status_text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let response_body = std::fs::read(&body_path)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default();
+    let response_body = if capture {
+        std::fs::read(&body_path).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let response_headers = std::fs::read(&header_path)
         .map(|bytes| parse_headers(&String::from_utf8_lossy(&bytes)))
         .unwrap_or_default();
     let _ = std::fs::remove_file(&header_path);
-    let _ = std::fs::remove_file(&body_path);
+    if capture {
+        let _ = std::fs::remove_file(&body_path);
+    }
     let _ = std::fs::remove_file(&config_path);
 
     if !output.status.success() {
+        if !capture {
+            let _ = std::fs::remove_file(&body_path);
+        }
         let error = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let mut map = BTreeMap::new();
         map.insert("status".into(), Value::Int(0));
         map.insert("ok".into(), Value::Bool(false));
-        map.insert("body".into(), Value::text(response_body));
+        if capture {
+            map.insert(
+                "body".into(),
+                match kind {
+                    ResponseKind::Bytes => Value::bytes(response_body),
+                    _ => Value::text(String::from_utf8_lossy(&response_body).into_owned()),
+                },
+            );
+        }
         map.insert("error".into(), Value::text(error));
         map.insert("headers".into(), Value::map(response_headers));
         return Ok(Value::map(map));
@@ -520,7 +788,27 @@ fn request_impl(
     let mut map = BTreeMap::new();
     map.insert("status".into(), Value::Int(status));
     map.insert("ok".into(), Value::Bool((200..=299).contains(&status)));
-    map.insert("body".into(), Value::text(response_body));
+    match kind {
+        ResponseKind::Text => {
+            map.insert(
+                "body".into(),
+                Value::text(String::from_utf8_lossy(&response_body).into_owned()),
+            );
+        }
+        ResponseKind::Bytes => {
+            map.insert("body".into(), Value::bytes(response_body));
+        }
+        ResponseKind::File(path) => {
+            let size = std::fs::metadata(&path)
+                .map(|metadata| metadata.len() as i64)
+                .unwrap_or(0);
+            map.insert(
+                "path".into(),
+                Value::text(path.to_string_lossy().into_owned()),
+            );
+            map.insert("size".into(), Value::Int(size));
+        }
+    }
     map.insert("headers".into(), Value::map(response_headers));
     Ok(Value::map(map))
 }
@@ -567,12 +855,23 @@ fn parse_headers(raw: &str) -> BTreeMap<String, Value> {
 // HTTP server
 // ---------------------------------------------------------------------------
 
+struct MultipartFile {
+    name: String,
+    filename: String,
+    content_type: String,
+    data: Vec<u8>,
+}
+
+type MultipartForm = (Vec<(String, String)>, Vec<MultipartFile>);
+
 struct HttpRequest {
     method: String,
     path: String,
     query: String,
     headers: BTreeMap<String, String>,
-    body: String,
+    body: Vec<u8>,
+    form: Vec<(String, String)>,
+    files: Vec<MultipartFile>,
 }
 
 fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -657,7 +956,41 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
                     .collect::<Map>(),
             ),
         );
-        request_map.insert("body".into(), Value::text(request.body.clone()));
+        request_map.insert(
+            "body".into(),
+            Value::text(String::from_utf8_lossy(&request.body).into_owned()),
+        );
+        request_map.insert("body_bytes".into(), Value::bytes_from_slice(&request.body));
+        request_map.insert(
+            "form".into(),
+            Value::map(
+                request
+                    .form
+                    .iter()
+                    .map(|(key, value)| (key.clone(), Value::text(value.clone())))
+                    .collect::<Map>(),
+            ),
+        );
+        request_map.insert(
+            "files".into(),
+            Value::map(
+                request
+                    .files
+                    .iter()
+                    .map(|file| {
+                        let mut map = BTreeMap::new();
+                        map.insert("filename".into(), Value::text(file.filename.clone()));
+                        map.insert(
+                            "content_type".into(),
+                            Value::text(file.content_type.clone()),
+                        );
+                        map.insert("size".into(), Value::Int(file.data.len() as i64));
+                        map.insert("data".into(), Value::bytes_from_slice(&file.data));
+                        (file.name.clone(), Value::map(map))
+                    })
+                    .collect::<Map>(),
+            ),
+        );
         let request_value = Value::map(request_map);
         let response = match catch_unwind(AssertUnwindSafe(|| {
             vm.call_value(handler.clone(), vec![request_value])
@@ -836,7 +1169,6 @@ fn static_handler(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     }
     match std::fs::read(&safe) {
         Ok(bytes) => {
-            let body = String::from_utf8_lossy(&bytes).into_owned();
             let content_type = match safe.extension().and_then(|e| e.to_str()) {
                 Some("html" | "htm") => "text/html; charset=utf-8",
                 Some("css") => "text/css; charset=utf-8",
@@ -850,7 +1182,7 @@ fn static_handler(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             };
             let mut map = BTreeMap::new();
             map.insert("status".into(), Value::Int(200));
-            map.insert("body".into(), Value::text(body));
+            map.insert("body".into(), Value::bytes(bytes));
             map.insert("content_type".into(), Value::text(content_type));
             Ok(Value::map(map))
         }
@@ -936,13 +1268,171 @@ fn read_request(
         }
     }
     body.truncate(content_length);
+    let content_type = headers.get("content-type").cloned().unwrap_or_default();
+    let (form, files) = if content_type
+        .to_ascii_lowercase()
+        .starts_with("multipart/form-data")
+    {
+        parse_multipart_form(&content_type, &body).map_err(|error| format!("multipart: {error}"))?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     Ok(Some(HttpRequest {
         method,
         path,
         query: query.to_string(),
         headers,
-        body: String::from_utf8_lossy(&body).into_owned(),
+        body,
+        form,
+        files,
     }))
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() {
+        return Some(0);
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn multipart_boundary(content_type: &str) -> Option<String> {
+    let mut parts = content_type.split(';');
+    if !parts
+        .next()?
+        .trim()
+        .eq_ignore_ascii_case("multipart/form-data")
+    {
+        return None;
+    }
+    for part in parts {
+        let (key, value) = part.split_once('=')?;
+        if key.trim().eq_ignore_ascii_case("boundary") {
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|v| v.strip_suffix('"'))
+                .unwrap_or(value);
+            if value.is_empty() {
+                return None;
+            }
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+fn parse_part_headers(raw: &str) -> BTreeMap<String, String> {
+    let mut headers = BTreeMap::new();
+    for line in raw.lines() {
+        if let Some((key, value)) = line.split_once(':') {
+            headers.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    headers
+}
+
+fn header_params(value: &str) -> BTreeMap<String, String> {
+    let mut params = BTreeMap::new();
+    for part in value.split(';') {
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        let value = if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
+            let inner = &value[1..value.len() - 1];
+            let mut out = String::with_capacity(inner.len());
+            let mut chars = inner.chars();
+            while let Some(ch) = chars.next() {
+                if ch == '\\' {
+                    if let Some(next) = chars.next() {
+                        out.push(next);
+                    }
+                } else {
+                    out.push(ch);
+                }
+            }
+            out
+        } else {
+            value.to_string()
+        };
+        params.insert(key.trim().to_ascii_lowercase(), value);
+    }
+    params
+}
+
+/// Parse `multipart/form-data` into ordinary text fields and uploaded files.
+/// Files keep their raw bytes and metadata in a map, so the handler never has
+/// to decode binary content as UTF-8.
+fn parse_multipart_form(content_type: &str, body: &[u8]) -> Result<MultipartForm, String> {
+    let boundary =
+        multipart_boundary(content_type).ok_or_else(|| "missing boundary".to_string())?;
+    let delimiter = format!("--{boundary}").into_bytes();
+    let next_crlf = [b"\r\n".as_slice(), delimiter.as_slice()].concat();
+    let next_lf = [b"\n".as_slice(), delimiter.as_slice()].concat();
+    let first =
+        find_subslice(body, &delimiter).ok_or_else(|| "boundary not found in body".to_string())?;
+    let mut pos = first + delimiter.len();
+    let mut form = Vec::new();
+    let mut files = Vec::new();
+
+    loop {
+        if body[pos..].starts_with(b"--") {
+            break;
+        }
+        if body[pos..].starts_with(b"\r\n") {
+            pos += 2;
+        } else if body[pos..].starts_with(b"\n") {
+            pos += 1;
+        } else {
+            return Err("missing line break after boundary".into());
+        }
+        let rest = &body[pos..];
+        let (header_len, separator_len) = if let Some(index) = find_subslice(rest, b"\r\n\r\n") {
+            (index, 4)
+        } else if let Some(index) = find_subslice(rest, b"\n\n") {
+            (index, 2)
+        } else {
+            return Err("missing part headers".into());
+        };
+        let headers = parse_part_headers(&String::from_utf8_lossy(&rest[..header_len]));
+        pos += header_len + separator_len;
+
+        let rest = &body[pos..];
+        let (data_len, next_offset) = if let Some(index) = find_subslice(rest, &next_crlf) {
+            (index, index + next_crlf.len())
+        } else if let Some(index) = find_subslice(rest, &next_lf) {
+            (index, index + next_lf.len())
+        } else {
+            return Err("truncated part".into());
+        };
+        let data = rest[..data_len].to_vec();
+        pos += next_offset;
+
+        let disposition = headers
+            .get("content-disposition")
+            .ok_or_else(|| "part without content-disposition".to_string())?;
+        let params = header_params(disposition);
+        let name = params
+            .get("name")
+            .ok_or_else(|| "part without a field name".to_string())?
+            .clone();
+        match params.get("filename") {
+            Some(filename) => files.push(MultipartFile {
+                name,
+                filename: filename.clone(),
+                content_type: headers
+                    .get("content-type")
+                    .cloned()
+                    .unwrap_or_else(|| "application/octet-stream".into()),
+                data,
+            }),
+            None => form.push((name, String::from_utf8_lossy(&data).into_owned())),
+        }
+    }
+
+    Ok((form, files))
 }
 
 fn write_response(
@@ -978,7 +1468,7 @@ fn write_response(
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
     if !head_only {
-        stream.write_all(body.as_bytes())?;
+        stream.write_all(&body)?;
     }
     stream.flush()
 }
@@ -1011,19 +1501,25 @@ fn write_simple_response(
     stream.flush()
 }
 
-fn normalize_response(value: Value) -> (i64, Vec<(String, String)>, String, String) {
+fn normalize_response(value: Value) -> (i64, Vec<(String, String)>, String, Vec<u8>) {
     match value {
         Value::Text(text) => (
             200,
             Vec::new(),
             "text/plain; charset=utf-8".into(),
-            text.to_string(),
+            text.as_bytes().to_vec(),
+        ),
+        Value::Bytes(data) => (
+            200,
+            Vec::new(),
+            "application/octet-stream".into(),
+            data.to_vec(),
         ),
         Value::Nil => (
             204,
             Vec::new(),
             "text/plain; charset=utf-8".into(),
-            String::new(),
+            Vec::new(),
         ),
         Value::Map(map) => {
             let map = map.borrow();
@@ -1037,7 +1533,7 @@ fn normalize_response(value: Value) -> (i64, Vec<(String, String)>, String, Stri
                     200,
                     Vec::new(),
                     "application/json; charset=utf-8".into(),
-                    body,
+                    body.into_bytes(),
                 );
             }
             let status = map.get("status").and_then(Value::as_int).unwrap_or(200);
@@ -1053,9 +1549,13 @@ fn normalize_response(value: Value) -> (i64, Vec<(String, String)>, String, Stri
                 .unwrap_or_else(|| "text/plain; charset=utf-8".into());
             let body_value = map.get("body").cloned().unwrap_or(Value::Nil);
             let body = match body_value {
-                Value::Text(text) => text.to_string(),
-                Value::Nil => String::new(),
-                other => other.to_json().unwrap_or_else(|_| other.show()),
+                Value::Text(text) => text.as_bytes().to_vec(),
+                Value::Bytes(data) => data.to_vec(),
+                Value::Nil => Vec::new(),
+                other => other
+                    .to_json()
+                    .unwrap_or_else(|_| other.show())
+                    .into_bytes(),
             };
             (status, headers, content_type, body)
         }
@@ -1067,7 +1567,7 @@ fn normalize_response(value: Value) -> (i64, Vec<(String, String)>, String, Stri
                 200,
                 Vec::new(),
                 "application/json; charset=utf-8".into(),
-                body,
+                body.into_bytes(),
             )
         }
     }
@@ -1109,6 +1609,19 @@ fn web_text(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         .unwrap_or("text/plain; charset=utf-8")
         .to_string();
     Ok(response_map(status, body, content_type, None))
+}
+
+fn web_bytes(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 1, 3, "web.bytes")?;
+    let body = args[0]
+        .as_bytes()
+        .ok_or_else(|| RuntimeError::new("web.bytes: first argument must be bytes"))?
+        .to_vec();
+    let status = args.get(1).and_then(Value::as_int).unwrap_or(200);
+    let content_type = optional_text(args, 2)
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    Ok(response_map_bytes(status, body, content_type))
 }
 
 fn web_html(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -1227,6 +1740,14 @@ fn response_map(status: i64, body: String, content_type: String, headers: Option
     Value::map(map)
 }
 
+fn response_map_bytes(status: i64, body: Vec<u8>, content_type: String) -> Value {
+    let mut map = BTreeMap::new();
+    map.insert("status".into(), Value::Int(status));
+    map.insert("body".into(), Value::bytes(body));
+    map.insert("content_type".into(), Value::text(content_type));
+    Value::map(map)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1241,5 +1762,43 @@ mod tests {
     #[test]
     fn curl_config_quotes_values() {
         assert_eq!(curl_quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn parses_multipart_text_and_files() {
+        let body = b"--abc\r\nContent-Disposition: form-data; name=\"nombre\"\r\n\r\nAna\r\n--abc\r\nContent-Disposition: form-data; name=\"archivo\"; filename=\"saludo.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n\x00\x01\xff\r\n--abc--\r\n";
+        let (form, files) =
+            parse_multipart_form("multipart/form-data; boundary=abc", body).unwrap();
+        assert_eq!(form, vec![("nombre".to_string(), "Ana".to_string())]);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "archivo");
+        assert_eq!(files[0].filename, "saludo.bin");
+        assert_eq!(files[0].content_type, "application/octet-stream");
+        assert_eq!(files[0].data, vec![0, 1, 255]);
+    }
+
+    #[test]
+    fn multipart_requires_a_boundary() {
+        assert!(parse_multipart_form("multipart/form-data", b"").is_err());
+        assert!(parse_multipart_form("text/plain; boundary=abc", b"").is_err());
+    }
+
+    #[test]
+    fn binary_responses_keep_raw_bytes() {
+        let (status, headers, content_type, body) =
+            normalize_response(Value::bytes(vec![0, 255, 10]));
+        assert_eq!(status, 200);
+        assert!(headers.is_empty());
+        assert_eq!(content_type, "application/octet-stream");
+        assert_eq!(body, vec![0, 255, 10]);
+
+        let mut map = BTreeMap::new();
+        map.insert("status".into(), Value::Int(201));
+        map.insert("body".into(), Value::bytes(vec![0x89, 0x50, 0x4e, 0x47]));
+        map.insert("content_type".into(), Value::text("image/png"));
+        let (status, _, content_type, body) = normalize_response(Value::map(map));
+        assert_eq!(status, 201);
+        assert_eq!(content_type, "image/png");
+        assert_eq!(body, vec![0x89, 0x50, 0x4e, 0x47]);
     }
 }

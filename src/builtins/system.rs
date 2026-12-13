@@ -724,12 +724,7 @@ fn b_fs_read_bytes(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "fs.read_bytes")?;
     let path = path_buf(args, 0, "fs.read_bytes")?;
     let bytes = std::fs::read(&path).map_err(|error| io_error("fs.read_bytes", &path, error))?;
-    Ok(Value::list(
-        bytes
-            .into_iter()
-            .map(|byte| Value::Int(byte as i64))
-            .collect(),
-    ))
+    Ok(Value::bytes(bytes))
 }
 
 fn b_fs_write_bytes(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {

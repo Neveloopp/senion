@@ -46,7 +46,7 @@ El bytecode se produce y se ejecuta en memoria. `sen run` y `sen archivo.sen` no
 | `src/json.rs` | Parser y serializador JSON propio. |
 | `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP con `std::net`, URLs. |
 | `src/pkg.rs` | Manifiesto `senion.json` y gestor de paquetes de GitHub. |
-| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM. |
+| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM, incluidas conversiones binarias en `bin.rs`. |
 | `src/main.rs` | CLI, REPL, `doctor`, ejecutor de pruebas y resolución de proyectos. |
 
 ## Lexer
@@ -146,7 +146,7 @@ La VM es una máquina de pila de un solo hilo.
 - **Pila de valores.** Cada función tiene su marco lógico; las instrucciones consumen y producen `Value`.
 - **Entornos.** `Env` es un mapa de nombres a valores con un puntero al entorno padre. Las funciones y cierres capturan el entorno léxico.
 - **Cachés.** Cada instrucción que usa un nombre guarda una caché `(profundidad, índice)` y valida la clave antes de reutilizarla. La caché local se comprueba en el sitio; si apunta a un entorno externo, primero se busca un enlace local para preservar el sombreado dinámico.
-- **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). Mide 24 bytes: `RangeValue` y `NativeFn` se guardan tras un `Rc` para no engordar cada valor de la pila. `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
+- **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `Bytes`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). Mide 24 bytes: `RangeValue` y `NativeFn` se guardan tras un `Rc` para no engordar cada valor de la pila; texto y bytes usan `Rc<str>` y `Rc<[u8]>`. `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
 - **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Además, un colector de ciclos mantiene un registro débil de entornos y, tras suficiente trabajo, marca los alcanzables desde las raíces y limpia los demás. Eso reclama los cierres mutuamente recursivos que escapan. Los marcos sin literales de cierre no entran en la tabla de marcos activos y se reciclan en un pool. Los ciclos formados únicamente por listas o mapas (por ejemplo, un mapa que se contiene a sí mismo) aún pueden retener memoria.
 - **Llamadas.** `call_value` comprueba la aridad, crea el entorno, enlaza parámetros, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de unos 700 marcos para evitar desbordar la pila nativa.
 - **Iteradores.** `IterState` abstrae listas, texto, mapas y rangos; `for` usa `IterInit`/`IterNext`.
@@ -164,11 +164,12 @@ La VM es una máquina de pila de un solo hilo.
 
 ## Biblioteca estándar
 
-`src/builtins/mod.rs` instala cinco grupos en la raíz de la VM y después `net::install` añade HTTP, web y URLs:
+`src/builtins/mod.rs` instala seis grupos en la raíz de la VM y después `net::install` añade HTTP, web y URLs:
 
 | Módulo | Contenido |
 | --- | --- |
-| `core.rs` | `echo`, `print`, conversiones, `len`, `range`, `attempt`, `assert`, `test`, entrada/salida, reloj básico. |
+| `core.rs` | `echo`, `print`, conversiones, `bytes`, `len`, `range`, `attempt`, `assert`, `test`, entrada/salida, reloj básico. |
+| `bin.rs` | Hexadecimal y conversiones entre bytes y texto UTF-8. |
 | `collections.rs` | Listas, mapas, transformación, orden, agregación y mutación. |
 | `text.rs` | Texto, Unicode, recorte, relleno, HTML. |
 | `data.rs` | JSON, CSV y utilidades de mapas. |
@@ -187,7 +188,7 @@ Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity`
 
 La URL y las cabeceras (que pueden contener tokens) van en un archivo de configuración privado con permisos `0600`, pasado con `--config`. No aparecen en `argv`, así que `ps` y `/proc/<pid>/cmdline` no los exponen. El cuerpo de la petición se envía por stdin y la respuesta se recoge en archivos temporales que se borran al terminar.
 
-Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición. `get_json` y `post_json` incluyen el estado HTTP, la causa de red y un fragmento del cuerpo en el error.
+Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición. `get_json` y `post_json` incluyen el estado HTTP, la causa de red y un fragmento del cuerpo en el error. `get_bytes`/`post_bytes` conservan el cuerpo como `bytes`; `download` hace que curl escriba directamente al archivo de destino por bloques; `post_multipart` construye un cuerpo `multipart/form-data` limitado a 64 MB.
 
 ### Servidor web
 
@@ -197,12 +198,12 @@ Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requie
 2. un hilo lee la petición (método, ruta, query, cabeceras, cuerpo) con `read_timeout`;
 3. la petición se envía por un canal al hilo de la VM;
 4. se construye el mapa `req` y se llama al handler;
-5. se normaliza la respuesta (`texto`, `nil`, mapa estructurado o mapa JSON);
+5. se normaliza la respuesta (`texto`, `bytes`, `nil`, mapa estructurado o mapa JSON);
 6. se escribe la respuesta y se cierra.
 
 Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). Las peticiones que superan el límite reciben `503`; los errores de lectura reciben `400`.
 
-El handler sigue siendo secuencial: una conexión inactiva ya no bloquea al servidor, pero dos handlers no se ejecutan a la vez. Cada petición y cada escritura están aisladas con `catch_unwind`, de modo que un pánico responde `500` y no tumba el proceso. No hay TLS, HTTP/2, WebSockets ni multipart; para producción se usa un proxy inverso.
+El handler sigue siendo secuencial: una conexión inactiva ya no bloquea al servidor, pero dos handlers no se ejecutan a la vez. Cada petición y cada escritura están aisladas con `catch_unwind`, de modo que un pánico responde `500` y no tumba el proceso. El cuerpo se conserva como bytes y se parsea `multipart/form-data` en el lector usando solo `String`/`Vec<u8>`; los mapas con `Rc` se construyen después en el hilo de la VM. No hay TLS, HTTP/2 ni WebSockets; para producción se usa un proxy inverso.
 
 Los parsers aplican límites para que una entrada hostil no agote la pila: 64 niveles de anidación de expresiones, 256 en JSON y una pila de 64 MB para el hilo principal.
 

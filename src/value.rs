@@ -422,6 +422,7 @@ pub enum Value {
     Int(i64),
     Float(f64),
     Text(Rc<str>),
+    Bytes(Rc<[u8]>),
     List(Rc<RefCell<Vec<Value>>>),
     Map(Rc<RefCell<Map>>),
     Range(Rc<RangeValue>),
@@ -513,6 +514,10 @@ pub enum IterState {
         chars: Vec<char>,
         index: usize,
     },
+    Bytes {
+        data: Rc<[u8]>,
+        index: usize,
+    },
     Map {
         entries: Vec<(String, Value)>,
         index: usize,
@@ -532,6 +537,10 @@ impl IterState {
             }),
             Value::Text(text) => Ok(IterState::Text {
                 chars: text.chars().collect(),
+                index: 0,
+            }),
+            Value::Bytes(data) => Ok(IterState::Bytes {
+                data: data.clone(),
                 index: 0,
             }),
             Value::Map(map) => Ok(IterState::Map {
@@ -566,6 +575,11 @@ impl Iterator for IterState {
                 *index += 1;
                 Some(Value::text(c.to_string()))
             }
+            IterState::Bytes { data, index } => {
+                let byte = *data.get(*index)?;
+                *index += 1;
+                Some(Value::Int(byte as i64))
+            }
             IterState::Map { entries, index } => {
                 let (k, v) = entries.get(*index)?.clone();
                 *index += 1;
@@ -583,6 +597,14 @@ impl Iterator for IterState {
 impl Value {
     pub fn text(s: impl Into<String>) -> Value {
         Value::Text(Rc::from(s.into()))
+    }
+
+    pub fn bytes(data: impl Into<Vec<u8>>) -> Value {
+        Value::Bytes(Rc::from(data.into()))
+    }
+
+    pub fn bytes_from_slice(data: &[u8]) -> Value {
+        Value::Bytes(Rc::from(data))
     }
 
     pub fn range(range: RangeValue) -> Value {
@@ -615,6 +637,7 @@ impl Value {
             Value::Int(_) => "int",
             Value::Float(_) => "float",
             Value::Text(_) => "text",
+            Value::Bytes(_) => "bytes",
             Value::List(_) => "list",
             Value::Map(_) => "map",
             Value::Range(_) => "range",
@@ -649,6 +672,13 @@ impl Value {
         }
     }
 
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Value::Bytes(data) => Some(data),
+            _ => None,
+        }
+    }
+
     pub fn is_nil(&self) -> bool {
         matches!(self, Value::Nil)
     }
@@ -679,6 +709,7 @@ impl Value {
                     quote_text(t)
                 }
             }
+            Value::Bytes(data) => format!("<bytes {}>", data.len()),
             Value::List(items) => {
                 let items = items.borrow();
                 let mut out = String::from("[");
@@ -742,6 +773,7 @@ impl Value {
                 (*a as f64) == *b && b.fract() == 0.0
             }
             (Value::Text(a), Value::Text(b)) => a == b,
+            (Value::Bytes(a), Value::Bytes(b)) => a.as_ref() == b.as_ref(),
             (Value::List(a), Value::List(b)) => {
                 if Rc::ptr_eq(a, b) {
                     return true;
@@ -792,6 +824,7 @@ impl Value {
                 .partial_cmp(&(*b as f64))
                 .ok_or_else(|| "cannot order NaN".to_string()),
             (Value::Text(a), Value::Text(b)) => Ok(a.cmp(b)),
+            (Value::Bytes(a), Value::Bytes(b)) => Ok(a.as_ref().cmp(b.as_ref())),
             (Value::Bool(a), Value::Bool(b)) => Ok(a.cmp(b)),
             (Value::Nil, Value::Nil) => Ok(Ordering::Equal),
             _ => Err(format!(
@@ -805,6 +838,7 @@ impl Value {
     pub fn to_text(&self) -> String {
         match self {
             Value::Text(t) => t.to_string(),
+            Value::Bytes(data) => String::from_utf8_lossy(data).into_owned(),
             other => other.show(),
         }
     }

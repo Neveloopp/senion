@@ -20,6 +20,7 @@ pub fn install(env: &mut Globals) {
         ("int", b_int),
         ("float", b_float),
         ("bool", b_bool),
+        ("bytes", b_bytes),
         ("len", b_len),
         ("range", b_range),
         ("args", b_args),
@@ -129,10 +130,42 @@ fn b_bool(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     Ok(Value::Bool(args[0].truthy()))
 }
 
+fn b_bytes(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 0, 1, "bytes")?;
+    let Some(value) = args.first() else {
+        return Ok(Value::bytes(Vec::new()));
+    };
+    match value {
+        Value::Bytes(data) => Ok(Value::Bytes(data.clone())),
+        Value::Text(text) => Ok(Value::bytes(text.as_bytes().to_vec())),
+        Value::List(items) => {
+            let items = items.borrow();
+            let mut out = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                let byte = item.as_int().ok_or_else(|| {
+                    RuntimeError::new("bytes: every list item must be an integer")
+                })?;
+                if !(0..=255).contains(&byte) {
+                    return Err(RuntimeError::new(
+                        "bytes: every list item must be between 0 and 255",
+                    ));
+                }
+                out.push(byte as u8);
+            }
+            Ok(Value::bytes(out))
+        }
+        other => Err(RuntimeError::new(format!(
+            "bytes: cannot convert {} to bytes",
+            other.type_name()
+        ))),
+    }
+}
+
 fn b_len(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "len")?;
     let len = match &args[0] {
         Value::Text(text) => text.chars().count(),
+        Value::Bytes(data) => data.len(),
         Value::List(items) => items.borrow().len(),
         Value::Map(map) => map.borrow().len(),
         Value::Range(range) => range.len(),
