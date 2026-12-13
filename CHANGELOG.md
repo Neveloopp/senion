@@ -4,7 +4,7 @@ Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de
 
 ## [1.0.0-beta.4] — 2026-12-13
 
-Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía, HTTP con TLS y WebSocket, más `use ... as`. Senion sigue sin declararse estable; quedan los ciclos formados solo por listas o mapas y la validación de `sen upgrade` contra una release real.
+Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía, HTTP con TLS y WebSocket, más `use ... as`, y se publica la primera release con `sen upgrade` validado. Senion sigue sin declararse estable; quedan los ciclos formados solo por listas o mapas.
 
 ### Añadido
 
@@ -19,6 +19,7 @@ Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía
 - Página [`docs/rendimiento.md`](docs/rendimiento.md) con objetivos, método y resultados.
 - La CI imprime el tamaño del binario en cada sistema y ejecuta los benchmarks en Linux; las releases publican un `SIZES.txt`.
 - `tools/test_install.py` y la variable `SENION_BASE_URL` permiten probar `install.sh` de extremo a extremo (descarga, SHA-256, instalación y `sen uninstall`) contra un servidor local.
+- Primera release publicada (`v1.0.0-beta.4`): assets para Linux (x86_64/aarch64), macOS (x86_64/aarch64), Windows y Termux/Android, más `SHA256SUMS`, `SIZES.txt` e instaladores. `sen upgrade` descarga el binario, verifica su SHA-256 y actualiza la instalación; se validó contra la release real.
 
 ### Cambiado
 
@@ -30,7 +31,7 @@ Cuarta beta pública. Llega la **sección C**: módulos nativos de criptografía
 
 - Ciclos formados únicamente por listas o mapas, sin un entorno de cierre que los ancle.
 - `export` y espacios de nombres para módulos de archivo (`use ... as` solo abarca nombres globales).
-- Probar contra una release real `sen upgrade`, `install.ps1` y el job de Android.
+- El camino de descarga de `install.ps1` (Windows) no se probó contra una release real; su instalación local sí se ejecuta en CI.
 
 ## [1.0.0-beta.3] — 2026-12-13
 

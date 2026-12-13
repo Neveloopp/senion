@@ -223,7 +223,7 @@ El servidor HTTP acepta conexiones y lee peticiones en hilos de trabajo, pero ej
 
 ## Estado del proyecto
 
-Senion **1.0.0-beta.4** es una beta pública del lenguaje y su implementación de referencia. Todavía no se declara estable: quedan la validación de `sen upgrade` contra una release real y los ciclos formados solo por listas o mapas. Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). Los objetivos de arranque, memoria y velocidad se cumplen en Linux x86_64; los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
+Senion **1.0.0-beta.4** es una beta pública del lenguaje y su implementación de referencia. Todavía no se declara estable: queda el colector de ciclos formados solo por listas o mapas. Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). La release `v1.0.0-beta.4` está publicada con binarios para Linux, macOS, Windows y Termux, e `sen upgrade` verificado. Los objetivos de arranque, memoria y velocidad se cumplen en Linux x86_64; los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
 
 - código fuente `.sen` en texto; sin `.senc`, cachés ni formatos binarios propios;
 - compilación a bytecode en memoria y ejecución directa con `sen run` o `sen archivo.sen`;
