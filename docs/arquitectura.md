@@ -259,6 +259,16 @@ Medición del 2026-12-13 en Linux x86_64 (musl, `release`), con el binario de ~3
 - `SENION_MEMORY_REPORT=1` imprime el pico de RSS (`VmHWM`) al terminar.
 - El servidor lee peticiones en paralelo, pero ejecuta los handlers de uno en uno; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
 
+## Concurrencia
+
+El lenguaje no tiene hilos, `async` ni canales, y la VM ejecuta una sola instrucción a la vez. La concurrencia existe solo en los bordes, en Rust:
+
+- `web.serve` acepta conexiones y las lee en hilos de trabajo, pero pasa cada petición al hilo de la VM, que ejecuta un handler cada vez.
+- `fetch.*` y `ws.*` son llamadas nativas bloqueantes: mientras esperan la red, la VM no avanza. Para varias tareas a la vez, usa hilos de sistema externos o divide el trabajo entre procesos.
+- `proc.run`/`proc.shell` también bloquean, aunque permiten lanzar procesos en segundo plano si el programa no espera a que terminen.
+
+Un `try/except`, un planificador o un `await` no existen por diseño; el objetivo es que cada programa sea fácil de seguir de arriba abajo.
+
 ## Pruebas de la implementación
 
 - `tests/*.test.sen`: pruebas del lenguaje y la biblioteca.
