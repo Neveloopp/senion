@@ -68,7 +68,7 @@ pub fn install(env: &mut Globals) {
         ("ord", b_ord),
         ("chr", b_chr),
     ];
-    env.insert("text".into(), text);
+    env.insert("text".to_string(), text);
     for (name, func) in globals {
         env.insert((*name).to_string(), native(name, *func));
     }

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -145,25 +145,241 @@ impl<'a> IntoIterator for &'a Map {
     }
 }
 
+/// Insertion-ordered variable table. Call frames are usually tiny, so a flat
+/// vector beats a tree or hash map for lookup; names are reference counted so
+/// defining a parameter does not allocate a fresh string on every call.
+#[derive(Clone, Debug, Default)]
+pub struct Vars {
+    entries: Vec<(Rc<str>, Value)>,
+}
+
+impl Vars {
+    pub fn new() -> Vars {
+        Vars::default()
+    }
+
+    pub fn with_capacity(capacity: usize) -> Vars {
+        Vars {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    pub fn reserve(&mut self, additional: usize) {
+        self.entries.reserve(additional);
+    }
+
+    /// Append a binding to a frame that is known to be fresh.
+    pub fn push(&mut self, name: Rc<str>, value: Value) {
+        self.entries.push((name, value));
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn index_of(&self, key: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|(existing, _)| &**existing == key)
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.index_of(key).map(|index| &self.entries[index].1)
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        self.index_of(key)
+            .map(move |index| &mut self.entries[index].1)
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.index_of(key).is_some()
+    }
+
+    pub fn insert(&mut self, key: impl Into<Rc<str>>, value: Value) -> Option<Value> {
+        let key = key.into();
+        match self.index_of(&key) {
+            Some(index) => Some(std::mem::replace(&mut self.entries[index].1, value)),
+            None => {
+                self.entries.push((key, value));
+                None
+            }
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        self.index_of(key).map(|index| self.entries.remove(index).1)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&Rc<str>, &Value)> {
+        self.entries.iter().map(|(key, value)| (key, value))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &Rc<str>> {
+        self.entries.iter().map(|(key, _)| key)
+    }
+
+    pub fn values(&self) -> impl Iterator<Item = &Value> {
+        self.entries.iter().map(|(_, value)| value)
+    }
+
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
+        self.entries.iter_mut().map(|(_, value)| value)
+    }
+}
+
+pub const NO_CACHE: u64 = u64::MAX;
+
+fn cache_parts(cached: u64) -> Option<(usize, usize)> {
+    if cached == NO_CACHE {
+        None
+    } else {
+        Some(((cached >> 32) as usize, cached as u32 as usize))
+    }
+}
+
+fn env_at(env: &EnvRef, depth: usize) -> Option<EnvRef> {
+    let mut cur = env.clone();
+    for _ in 0..depth {
+        let parent = cur.borrow().parent.clone()?;
+        cur = parent;
+    }
+    Some(cur)
+}
+
+fn lookup_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
+    if let Some((depth, index)) = cache_parts(cache.get()) {
+        if depth == 0 {
+            // Local caches are validated in place; new bindings are appended,
+            // so an index never changes meaning.
+            let borrowed = env.borrow();
+            if let Some((key, value)) = borrowed.vars.entries.get(index) {
+                if &**key == name {
+                    return Some(value.clone());
+                }
+            }
+        } else {
+            // An outer lookup must yield to a local binding that appeared
+            // after the cache was filled.
+            if let Some(index) = env.borrow().vars.index_of(name) {
+                let value = env.borrow().vars.entries[index].1.clone();
+                cache.set(index as u64);
+                return Some(value);
+            }
+            if let Some(target) = env_at(env, depth) {
+                let borrowed = target.borrow();
+                if let Some((key, value)) = borrowed.vars.entries.get(index) {
+                    if &**key == name {
+                        return Some(value.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut depth = 0usize;
+    let mut cur = env.clone();
+    loop {
+        let (found, parent) = {
+            let borrowed = cur.borrow();
+            (borrowed.vars.index_of(name), borrowed.parent.clone())
+        };
+        if let Some(index) = found {
+            let value = cur.borrow().vars.entries[index].1.clone();
+            cache.set(((depth as u64) << 32) | (index as u64 & 0xffff_ffff));
+            return Some(value);
+        }
+        cur = parent?;
+        depth += 1;
+    }
+}
+
+fn assign_cached(env: &EnvRef, name: &str, value: Value, cache: &Cell<u64>) -> bool {
+    if let Some((depth, index)) = cache_parts(cache.get()) {
+        if depth == 0 {
+            let mut borrowed = env.borrow_mut();
+            if let Some((key, slot)) = borrowed.vars.entries.get_mut(index) {
+                if &**key == name {
+                    *slot = value;
+                    return true;
+                }
+            }
+        } else {
+            // A newly created local binding shadows the cached outer one.
+            let local = env.borrow().vars.index_of(name);
+            if let Some(index) = local {
+                env.borrow_mut().vars.entries[index].1 = value;
+                cache.set(index as u64);
+                return true;
+            }
+            if let Some(target) = env_at(env, depth) {
+                let mut borrowed = target.borrow_mut();
+                if let Some((key, slot)) = borrowed.vars.entries.get_mut(index) {
+                    if &**key == name {
+                        *slot = value;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    let mut depth = 0usize;
+    let mut cur = env.clone();
+    loop {
+        let (found, parent) = {
+            let borrowed = cur.borrow();
+            (borrowed.vars.index_of(name), borrowed.parent.clone())
+        };
+        if let Some(index) = found {
+            cur.borrow_mut().vars.entries[index].1 = value;
+            cache.set(((depth as u64) << 32) | (index as u64 & 0xffff_ffff));
+            return true;
+        }
+        match parent {
+            Some(parent) => {
+                cur = parent;
+                depth += 1;
+            }
+            None => return false,
+        }
+    }
+}
+
 /// A lexical environment. Every call frame gets its own environment whose
 /// parent is the closure's captured environment. Blocks do not introduce new
 /// scopes (bindings are function-scoped), but loop iterations do.
 #[derive(Debug)]
 pub struct Env {
-    pub vars: BTreeMap<String, Value>,
+    pub vars: Vars,
     pub parent: Option<EnvRef>,
     /// Set when a closure captures this environment. Frames without captured
     /// closures can be dropped normally; captured frames need a cycle check
     /// before being released.
     pub captured: bool,
+    /// Whether this environment is present in the VM cycle registry. Only
+    /// captured environments can take part in a cycle, so registration is
+    /// deferred until a closure actually captures the frame.
+    pub registered: bool,
 }
 
 impl Env {
     pub fn new(parent: Option<EnvRef>) -> EnvRef {
+        Self::with_capacity(parent, 0)
+    }
+
+    pub fn with_capacity(parent: Option<EnvRef>, capacity: usize) -> EnvRef {
         Rc::new(RefCell::new(Env {
-            vars: BTreeMap::new(),
+            vars: Vars::with_capacity(capacity),
             parent,
             captured: false,
+            registered: false,
         }))
     }
 
@@ -172,36 +388,30 @@ impl Env {
     }
 
     pub fn get(env: &EnvRef, name: &str) -> Option<Value> {
-        let mut cur = Some(env.clone());
-        while let Some(e) = cur {
-            let borrowed = e.borrow();
-            if let Some(v) = borrowed.vars.get(name) {
-                return Some(v.clone());
-            }
-            cur = borrowed.parent.clone();
-        }
-        None
+        lookup_cached(env, name, &Cell::new(NO_CACHE))
     }
 
-    pub fn define(env: &EnvRef, name: impl Into<String>, value: Value) {
-        env.borrow_mut().vars.insert(name.into(), value);
+    pub fn get_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
+        lookup_cached(env, name, cache)
+    }
+
+    pub fn define(env: &EnvRef, name: impl Into<Rc<str>>, value: Value) {
+        let name = name.into();
+        let mut env = env.borrow_mut();
+        if let Some(index) = env.vars.index_of(&name) {
+            env.vars.entries[index].1 = value;
+        } else {
+            env.vars.entries.push((name, value));
+        }
     }
 
     /// Assign to the nearest existing binding. Returns false if there is none.
     pub fn set_existing(env: &EnvRef, name: &str, value: Value) -> bool {
-        let mut cur = Some(env.clone());
-        while let Some(e) = cur {
-            {
-                let mut borrowed = e.borrow_mut();
-                if borrowed.vars.contains_key(name) {
-                    borrowed.vars.insert(name.to_string(), value);
-                    return true;
-                }
-            }
-            let parent = e.borrow().parent.clone();
-            cur = parent;
-        }
-        false
+        assign_cached(env, name, value, &Cell::new(NO_CACHE))
+    }
+
+    pub fn set_cached(env: &EnvRef, name: &str, value: Value, cache: &Cell<u64>) -> bool {
+        assign_cached(env, name, value, cache)
     }
 }
 
@@ -214,9 +424,9 @@ pub enum Value {
     Text(Rc<str>),
     List(Rc<RefCell<Vec<Value>>>),
     Map(Rc<RefCell<Map>>),
-    Range(RangeValue),
+    Range(Rc<RangeValue>),
     Closure(Rc<Closure>),
-    Native(NativeFn),
+    Native(Rc<NativeFn>),
     Iter(Rc<RefCell<IterState>>),
 }
 
@@ -333,7 +543,7 @@ impl IterState {
                 index: 0,
             }),
             Value::Range(r) => Ok(IterState::Range {
-                range: r.clone(),
+                range: (**r).clone(),
                 index: 0,
             }),
             other => Err(format!("{} is not iterable", other.type_name())),
@@ -373,6 +583,17 @@ impl Iterator for IterState {
 impl Value {
     pub fn text(s: impl Into<String>) -> Value {
         Value::Text(Rc::from(s.into()))
+    }
+
+    pub fn range(range: RangeValue) -> Value {
+        Value::Range(Rc::new(range))
+    }
+
+    pub fn native(
+        name: &'static str,
+        func: fn(&mut crate::vm::Vm, &[Value]) -> VResult<Value>,
+    ) -> Value {
+        Value::Native(Rc::new(NativeFn { name, func }))
     }
 
     pub fn list(items: Vec<Value>) -> Value {

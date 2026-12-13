@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.1. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.2. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -105,6 +105,8 @@ contador **= 2
 Operadores compuestos disponibles: `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=`.
 
 Las variables viven en el entorno de la función (o en el entorno global si están en el nivel superior). Los bloques `when`, `while` y `for` no crean un ámbito léxico adicional, pero cada iteración de un bucle recibe un entorno propio para que los cierres capturen el valor correcto.
+
+La resolución de nombres ocurre al ejecutar, no al compilar: cada acceso guarda una caché con la profundidad y el índice del enlace encontrado y la valida contra el nombre. Si más adelante se crea un enlace local con ese nombre, el enlace local pasa a sombrear al externo desde ese punto. Una función puede leer y asignar variables de marcos externos; si la variable no existe, la lectura falla y la asignación con `=` también.
 
 Las asignaciones pueden tener como destino una variable, un campo o un índice:
 
@@ -460,7 +462,7 @@ echo(sumar_todo(10, 1, 2, 3)) # 16
 
 Las funciones son valores: se pueden pasar, devolver y guardar en listas o mapas. Los cierres capturan su entorno léxico. La profundidad de llamadas está limitada (alrededor de 700 marcos) para evitar desbordamientos de pila.
 
-El runtime libera el marco de una función cuando ninguno de sus cierres sigue siendo accesible. Un cierre que se guarda en su propio marco y además escapa (se devuelve o se guarda en una lista global) mantiene ese marco vivo mientras exista el cierre; los ciclos entre cierres mutuamente recursivos que escapan pueden retener memoria. En servicios de larga duración, define las funciones auxiliares en el nivel superior o fuera del handler.
+El runtime libera el marco de una función cuando ninguno de sus cierres sigue siendo accesible. Un cierre que se guarda en su propio marco y además escapa (se devuelve o se guarda en una lista global) mantiene ese marco vivo mientras exista el cierre. Un colector de ciclos reclama los entornos retenidos por cierres mutuamente recursivos que escapan; los ciclos formados solo por listas o mapas aún pueden retener memoria. En servicios de larga duración, define las funciones auxiliares en el nivel superior o fuera del handler.
 
 ## Pipelines
 

@@ -162,7 +162,7 @@ fn b_range(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         _ => unreachable!(),
     };
     RangeValue::new(start, end, false, step)
-        .map(Value::Range)
+        .map(Value::range)
         .map_err(RuntimeError::new)
 }
 

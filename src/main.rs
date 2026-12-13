@@ -104,13 +104,34 @@ fn run_cli() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    match result {
+    let exit = match result {
         Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
         Err(message) => {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
+    };
+    if std::env::var_os("SENION_MEMORY_REPORT").is_some() {
+        report_peak_memory();
     }
+    exit
+}
+
+/// Print the process high-water mark when `SENION_MEMORY_REPORT` is set.
+/// Reading it from inside the process avoids inheriting the launcher's pages
+/// (a real problem with `posix_spawn` and `wait4` on Linux).
+fn report_peak_memory() {
+    #[cfg(target_os = "linux")]
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmHWM:") {
+                eprintln!("peak-rss:{}", rest.trim());
+                return;
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    eprintln!("peak-rss: unavailable on this platform");
 }
 
 fn usage(message: &str) -> Result<i32, String> {
@@ -487,15 +508,9 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
                 }
                 ":vars" => {
                     let root = vm.root.borrow();
-                    let names: Vec<&String> = root.vars.keys().collect();
-                    println!(
-                        "{}",
-                        names
-                            .iter()
-                            .map(|name| name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    );
+                    let mut names: Vec<&str> = root.vars.keys().map(|name| name.as_ref()).collect();
+                    names.sort_unstable();
+                    println!("{}", names.join(", "));
                     continue;
                 }
                 _ => {}

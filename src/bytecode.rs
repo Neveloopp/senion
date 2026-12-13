@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::ast::BinOp;
@@ -6,12 +7,15 @@ use crate::diag::{Pos, SourceMap};
 #[derive(Clone, Debug)]
 pub struct FunctionProto {
     pub name: String,
-    pub params: Vec<String>,
+    pub params: Vec<Rc<str>>,
     /// Number of parameters that must be supplied. Defaults make the rest
     /// optional. A variadic parameter is not included in this count.
     pub required: usize,
     pub variadic: bool,
     pub code: Vec<Instr>,
+    /// Whether this prototype creates closures and therefore needs its own
+    /// prototype table while executing.
+    pub has_closures: bool,
     pub pos: Pos,
 }
 
@@ -25,7 +29,7 @@ impl FunctionProto {
     }
 
     pub fn param(&self, i: usize) -> Option<&str> {
-        self.params.get(i).map(|s| s.as_str())
+        self.params.get(i).map(|s| s.as_ref())
     }
 }
 
@@ -113,7 +117,13 @@ pub enum Pat {
 pub enum Op {
     Lit(Const),
     Get(String),
-    Define(String),
+    /// Read a variable and apply a binary operator with a constant.
+    GetBinaryConst(Rc<str>, BinCode, Const),
+    /// Apply a binary operator with a constant to the value on the stack.
+    BinaryConst(BinCode, Const),
+    /// Read, update with a constant and assign an existing variable.
+    SetBinaryConst(Rc<str>, BinCode, Const),
+    Define(Rc<str>),
     Set(String),
     Pop,
     MakeList(usize),
@@ -132,6 +142,20 @@ pub enum Op {
     Jump(usize),
     JumpIfFalse(usize),
     Call(usize),
+    /// Call a named function with one argument computed from a variable and a
+    /// constant (`f(x - 1)`). Resolves the callee before evaluating the
+    /// argument, matching normal call order.
+    CallNameBinaryConstArg(Rc<str>, Rc<str>, BinCode, Const),
+    /// If `var op const` is truthy, return a variable. `None` means the
+    /// returned variable is the same one used in the condition.
+    /// This fuses the common `when var < const then return var end` shape.
+    ReturnIfBinaryConst(Rc<str>, BinCode, Const, Option<Rc<str>>),
+    /// Return the value of a variable without pushing it on the stack first.
+    ReturnName(Rc<str>),
+    /// Return a constant without pushing it on the stack first.
+    ReturnConst(Const),
+    /// Apply a binary operator to the two stack values and return the result.
+    ReturnBinary(BinCode),
     Return,
     MakeClosure(usize),
     IterInit,
@@ -165,6 +189,11 @@ pub enum Op {
 pub struct Instr {
     pub op: Op,
     pub pos: Pos,
+    /// Inline cache for variable access, encoded as `depth << 32 | index`.
+    /// `NO_CACHE` means the cache is still empty.
+    pub cache: Cell<u64>,
+    /// Second inline cache for instructions that resolve two variables.
+    pub cache2: Cell<u64>,
 }
 
 #[derive(Clone, Debug)]

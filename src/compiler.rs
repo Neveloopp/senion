@@ -34,12 +34,17 @@ pub fn compile_program(
         .unwrap_or(Pos { file: 0, line: 1 });
     ctx.emit(Op::Return, pos);
     let root = compiler.protos.len();
+    let has_closures = ctx
+        .code
+        .iter()
+        .any(|instr| matches!(instr.op, Op::MakeClosure(_)));
     compiler.protos.push(Rc::new(FunctionProto {
         name: "<script>".into(),
         params: Vec::new(),
         required: 0,
         variadic: false,
         code: ctx.code,
+        has_closures,
         pos,
     }));
     Ok(ProgramImage {
@@ -74,7 +79,12 @@ struct FnCtx {
 impl FnCtx {
     fn emit(&mut self, op: Op, pos: Pos) -> usize {
         let index = self.code.len();
-        self.code.push(Instr { op, pos });
+        self.code.push(Instr {
+            op,
+            pos,
+            cache: std::cell::Cell::new(crate::value::NO_CACHE),
+            cache2: std::cell::Cell::new(crate::value::NO_CACHE),
+        });
         index
     }
 
@@ -135,7 +145,7 @@ impl Compiler {
             StmtKind::Fn { name, params, body } => {
                 let idx = self.compile_function(name, params, body, stmt.pos)?;
                 ctx.emit(Op::MakeClosure(idx), stmt.pos);
-                ctx.emit(Op::Define(name.clone()), stmt.pos);
+                ctx.emit(Op::Define(Rc::from(name.as_str())), stmt.pos);
                 if want_value {
                     ctx.emit(Op::Lit(Const::Nil), stmt.pos);
                 }
@@ -154,9 +164,10 @@ impl Compiler {
                 }
             }
             StmtKind::Expr(expr) => {
-                self.expr(ctx, expr)?;
-                if !want_value {
-                    ctx.emit(Op::Pop, stmt.pos);
+                if want_value {
+                    self.expr(ctx, expr)?;
+                } else {
+                    self.expr_stmt(ctx, expr)?;
                 }
             }
             StmtKind::While { cond, body } => {
@@ -176,14 +187,37 @@ impl Compiler {
                 }
             }
             StmtKind::Return(value) => {
+                // `return` never falls through, so it can always use the
+                // fused forms even when the enclosing block wanted a value.
+                let mut fused = false;
                 if let Some(value) = value {
-                    self.expr(ctx, value)?;
-                } else {
-                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                    match &value.kind {
+                        ExprKind::Ident(name) => {
+                            ctx.emit(Op::ReturnName(Rc::from(name.as_str())), stmt.pos);
+                            fused = true;
+                        }
+                        ExprKind::Binary { op, lhs, rhs } => {
+                            if let Some(code) = BinCode::from_ast(*op) {
+                                self.expr(ctx, lhs)?;
+                                self.expr(ctx, rhs)?;
+                                ctx.emit(Op::ReturnBinary(code), stmt.pos);
+                                fused = true;
+                            }
+                        }
+                        ExprKind::Lit(lit) => {
+                            ctx.emit(Op::ReturnConst(to_const(lit)), stmt.pos);
+                            fused = true;
+                        }
+                        _ => {}
+                    }
                 }
-                ctx.emit(Op::Return, stmt.pos);
-                if want_value {
-                    ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                if !fused {
+                    if let Some(value) = value {
+                        self.expr(ctx, value)?;
+                    } else {
+                        ctx.emit(Op::Lit(Const::Nil), stmt.pos);
+                    }
+                    ctx.emit(Op::Return, stmt.pos);
                 }
             }
             StmtKind::Break => {
@@ -295,19 +329,27 @@ impl Compiler {
                     ctx.emit(Op::Set(name.clone()), target.pos);
                 }
                 other => {
-                    ctx.emit(Op::Get(name.clone()), target.pos);
-                    self.expr(ctx, value)?;
-                    ctx.emit(Op::Binary(bin_code(other, target.pos)?), target.pos);
-                    ctx.emit(Op::Set(name.clone()), target.pos);
+                    let code = bin_code(other, target.pos)?;
+                    if let ExprKind::Lit(lit) = &value.kind {
+                        ctx.emit(
+                            Op::SetBinaryConst(Rc::from(name.as_str()), code, to_const(lit)),
+                            target.pos,
+                        );
+                    } else {
+                        ctx.emit(Op::Get(name.clone()), target.pos);
+                        self.expr(ctx, value)?;
+                        ctx.emit(Op::Binary(code), target.pos);
+                        ctx.emit(Op::Set(name.clone()), target.pos);
+                    }
                 }
             },
             ExprKind::Index { obj, index } => {
                 let obj_t = self.fresh_temp("obj");
                 let idx_t = self.fresh_temp("idx");
                 self.expr(ctx, obj)?;
-                ctx.emit(Op::Define(obj_t.clone()), target.pos);
+                ctx.emit(Op::Define(Rc::from(obj_t.as_str())), target.pos);
                 self.expr(ctx, index)?;
-                ctx.emit(Op::Define(idx_t.clone()), target.pos);
+                ctx.emit(Op::Define(Rc::from(idx_t.as_str())), target.pos);
                 if op == AssignOp::Set {
                     ctx.emit(Op::Get(obj_t), target.pos);
                     ctx.emit(Op::Get(idx_t), target.pos);
@@ -320,7 +362,7 @@ impl Compiler {
                     ctx.emit(Op::Index, target.pos);
                     self.expr(ctx, value)?;
                     ctx.emit(Op::Binary(bin_code(op, target.pos)?), target.pos);
-                    ctx.emit(Op::Define(val_t.clone()), target.pos);
+                    ctx.emit(Op::Define(Rc::from(val_t.as_str())), target.pos);
                     ctx.emit(Op::Get(obj_t), target.pos);
                     ctx.emit(Op::Get(idx_t), target.pos);
                     ctx.emit(Op::Get(val_t), target.pos);
@@ -330,7 +372,7 @@ impl Compiler {
             ExprKind::Field { obj, name } => {
                 let obj_t = self.fresh_temp("obj");
                 self.expr(ctx, obj)?;
-                ctx.emit(Op::Define(obj_t.clone()), target.pos);
+                ctx.emit(Op::Define(Rc::from(obj_t.as_str())), target.pos);
                 if op == AssignOp::Set {
                     ctx.emit(Op::Get(obj_t), target.pos);
                     self.expr(ctx, value)?;
@@ -341,13 +383,82 @@ impl Compiler {
                     ctx.emit(Op::Field(name.clone()), target.pos);
                     self.expr(ctx, value)?;
                     ctx.emit(Op::Binary(bin_code(op, target.pos)?), target.pos);
-                    ctx.emit(Op::Define(val_t.clone()), target.pos);
+                    ctx.emit(Op::Define(Rc::from(val_t.as_str())), target.pos);
                     ctx.emit(Op::Get(obj_t), target.pos);
                     ctx.emit(Op::Get(val_t), target.pos);
                     ctx.emit(Op::SetField(name.clone()), target.pos);
                 }
             }
             _ => return Err(Diagnostic::error("invalid assignment target", target.pos)),
+        }
+        Ok(())
+    }
+
+    /// Compile an expression whose result is discarded. Conditional
+    /// expressions compile their branches as statements so they do not build
+    /// and immediately pop a nil value on every path.
+    fn expr_stmt(&mut self, ctx: &mut FnCtx, expr: &Expr) -> PResult<()> {
+        match &expr.kind {
+            ExprKind::When {
+                branches,
+                otherwise,
+            } => {
+                if otherwise.is_none() && branches.len() == 1 {
+                    let branch = &branches[0];
+                    if let ExprKind::Binary { op, lhs, rhs } = &branch.cond.kind {
+                        if let (ExprKind::Ident(cond_name), ExprKind::Lit(lit)) =
+                            (&lhs.kind, &rhs.kind)
+                        {
+                            if let Some(code) = BinCode::from_ast(*op) {
+                                if let [stmt] = branch.body.as_slice() {
+                                    if let StmtKind::Return(Some(value)) = &stmt.kind {
+                                        if let ExprKind::Ident(ret_name) = &value.kind {
+                                            let ret = if ret_name == cond_name {
+                                                None
+                                            } else {
+                                                Some(Rc::from(ret_name.as_str()))
+                                            };
+                                            ctx.emit(
+                                                Op::ReturnIfBinaryConst(
+                                                    Rc::from(cond_name.as_str()),
+                                                    code,
+                                                    to_const(lit),
+                                                    ret,
+                                                ),
+                                                branch.cond.pos,
+                                            );
+                                            return Ok(());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut end_jumps = Vec::new();
+                for (index, branch) in branches.iter().enumerate() {
+                    self.expr(ctx, &branch.cond)?;
+                    let next = ctx.emit(Op::JumpIfFalse(0), branch.cond.pos);
+                    self.block_stmt(ctx, &branch.body)?;
+                    let last = index + 1 == branches.len();
+                    if !last || otherwise.is_some() {
+                        end_jumps.push(ctx.emit(Op::Jump(0), branch.cond.pos));
+                    }
+                    let here = ctx.here();
+                    ctx.patch(next, here);
+                }
+                if let Some(otherwise) = otherwise {
+                    self.block_stmt(ctx, otherwise)?;
+                }
+                let end = ctx.here();
+                for jump in end_jumps {
+                    ctx.patch(jump, end);
+                }
+            }
+            _ => {
+                self.expr(ctx, expr)?;
+                ctx.emit(Op::Pop, expr.pos);
+            }
         }
         Ok(())
     }
@@ -398,6 +509,28 @@ impl Compiler {
                 ctx.emit(Op::MakeClosure(idx), expr.pos);
             }
             ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if let [arg] = args.as_slice() {
+                        if let ExprKind::Binary { op, lhs, rhs } = &arg.kind {
+                            if let (ExprKind::Ident(arg_name), ExprKind::Lit(lit)) =
+                                (&lhs.kind, &rhs.kind)
+                            {
+                                if let Some(code) = BinCode::from_ast(*op) {
+                                    ctx.emit(
+                                        Op::CallNameBinaryConstArg(
+                                            Rc::from(name.as_str()),
+                                            Rc::from(arg_name.as_str()),
+                                            code,
+                                            to_const(lit),
+                                        ),
+                                        expr.pos,
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                }
                 self.expr(ctx, callee)?;
                 for arg in args {
                     self.expr(ctx, arg)?;
@@ -462,12 +595,26 @@ impl Compiler {
                     ctx.patch(done, end);
                 }
                 other => {
-                    self.expr(ctx, lhs)?;
-                    self.expr(ctx, rhs)?;
                     let code = BinCode::from_ast(*other).ok_or_else(|| {
                         Diagnostic::error("unsupported binary operator", expr.pos)
                     })?;
-                    ctx.emit(Op::Binary(code), expr.pos);
+                    match (&lhs.kind, &rhs.kind) {
+                        (ExprKind::Ident(name), ExprKind::Lit(lit)) => {
+                            ctx.emit(
+                                Op::GetBinaryConst(Rc::from(name.as_str()), code, to_const(lit)),
+                                expr.pos,
+                            );
+                        }
+                        (_, ExprKind::Lit(lit)) => {
+                            self.expr(ctx, lhs)?;
+                            ctx.emit(Op::BinaryConst(code, to_const(lit)), expr.pos);
+                        }
+                        _ => {
+                            self.expr(ctx, lhs)?;
+                            self.expr(ctx, rhs)?;
+                            ctx.emit(Op::Binary(code), expr.pos);
+                        }
+                    }
                 }
             },
             ExprKind::When {
@@ -500,7 +647,7 @@ impl Compiler {
             } => {
                 let temp = self.fresh_temp("match");
                 self.expr(ctx, subject)?;
-                ctx.emit(Op::Define(temp.clone()), expr.pos);
+                ctx.emit(Op::Define(Rc::from(temp.as_str())), expr.pos);
                 let mut end_jumps = Vec::new();
                 for case in cases {
                     ctx.emit(Op::Get(temp.clone()), case.pattern.pos);
@@ -602,7 +749,7 @@ impl Compiler {
                 ctx.emit(Op::Unary(UnCode::Not), pos);
                 let missing = ctx.emit(Op::JumpIfFalse(0), pos);
                 self.expr(&mut ctx, default)?;
-                ctx.emit(Op::Define(param.name.clone()), pos);
+                ctx.emit(Op::Define(Rc::from(param.name.as_str())), pos);
                 let after = ctx.here();
                 ctx.patch(missing, after);
             }
@@ -610,12 +757,17 @@ impl Compiler {
         self.block_value(&mut ctx, body)?;
         ctx.emit(Op::Return, pos);
         let index = self.protos.len();
+        let has_closures = ctx
+            .code
+            .iter()
+            .any(|instr| matches!(instr.op, Op::MakeClosure(_)));
         self.protos.push(Rc::new(FunctionProto {
             name: name.to_string(),
-            params: params.iter().map(|p| p.name.clone()).collect(),
+            params: params.iter().map(|p| Rc::from(p.name.as_str())).collect(),
             required,
             variadic,
             code: ctx.code,
+            has_closures,
             pos,
         }));
         Ok(index)

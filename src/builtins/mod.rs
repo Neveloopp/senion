@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use crate::vm::Vm;
 
 pub mod collections;
@@ -25,4 +23,4 @@ pub fn install(vm: &mut Vm) {
     crate::net::install(vm);
 }
 
-pub type Globals = BTreeMap<String, crate::value::Value>;
+pub type Globals = crate::value::Vars;

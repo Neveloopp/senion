@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
@@ -30,9 +29,14 @@ pub struct Vm {
     /// closing frame is still reachable from outside before breaking closure
     /// cycles.
     active_envs: Vec<EnvRef>,
-    /// Weak registry of every environment created by the VM. It lets the
-    /// collector find cycles that are no longer reachable from any root.
+    /// Weak registry of captured environments. It lets the collector find
+    /// cycles that are no longer reachable from any root. Frames that never
+    /// capture a closure cannot form a cycle and are not registered.
     env_registry: Vec<Weak<RefCell<Env>>>,
+    /// Reusable argument and operand-stack buffers. Recursive calls would
+    /// otherwise allocate a `Vec` for every frame and every argument list.
+    stack_pool: Vec<Vec<Value>>,
+    env_pool: Vec<EnvRef>,
     /// Approximate amount of allocation work since the last cycle collection.
     cycle_work: usize,
     rng_state: u64,
@@ -48,6 +52,7 @@ impl Default for Vm {
 impl Vm {
     pub fn new() -> Vm {
         let root = Env::new(None);
+        root.borrow_mut().registered = true;
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
@@ -66,6 +71,8 @@ impl Vm {
             current_protos: Rc::new(Vec::new()),
             active_envs: Vec::new(),
             env_registry,
+            stack_pool: Vec::new(),
+            env_pool: Vec::new(),
             cycle_work: 0,
             rng_state: if seed == 0 { 0x9e3779b97f4a7c15 } else { seed },
             started: Instant::now(),
@@ -89,7 +96,9 @@ impl Vm {
         }
         self.call_depth += 1;
         let env_mark = self.active_envs.len();
-        let result = self.exec(&proto, self.root.clone(), 0);
+        let mut stack = self.take_stack();
+        let result = self.exec(&proto, self.root.clone(), 0, &mut stack);
+        self.return_stack(stack);
         self.active_envs.truncate(env_mark);
         self.call_depth -= 1;
         self.current_protos = previous;
@@ -130,36 +139,13 @@ impl Vm {
     }
 
     pub fn call_value(&mut self, callee: Value, args: Vec<Value>) -> VResult<Value> {
+        self.call_with_args(callee, &args)
+    }
+
+    fn call_with_args(&mut self, callee: Value, args: &[Value]) -> VResult<Value> {
         match callee {
-            Value::Closure(closure) => self.call_closure(&closure, args),
-            Value::Native(native) => {
-                if self.call_depth >= self.max_call_depth {
-                    return Err(RuntimeError::new("call stack overflow"));
-                }
-                self.call_depth += 1;
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (native.func)(self, &args)
-                }));
-                self.call_depth -= 1;
-                match result {
-                    Ok(result) => match result {
-                        Ok(value) => Ok(value),
-                        Err(mut e) => {
-                            if e.frames.len() < 48 {
-                                e.frames.push(TraceFrame {
-                                    function: native.name.to_string(),
-                                    pos: None,
-                                });
-                            }
-                            Err(e)
-                        }
-                    },
-                    Err(_) => Err(RuntimeError::new(format!(
-                        "native function `{}` panicked",
-                        native.name
-                    ))),
-                }
-            }
+            Value::Closure(closure) => self.call_closure_slice(&closure, args),
+            Value::Native(native) => self.call_native(&native, args),
             other => Err(RuntimeError::new(format!(
                 "cannot call a value of type {}",
                 other.type_name()
@@ -167,14 +153,96 @@ impl Vm {
         }
     }
 
-    fn call_closure(&mut self, closure: &Closure, args: Vec<Value>) -> VResult<Value> {
+    fn call_native(&mut self, native: &crate::value::NativeFn, args: &[Value]) -> VResult<Value> {
+        if self.call_depth >= self.max_call_depth {
+            return Err(RuntimeError::new("call stack overflow"));
+        }
+        self.call_depth += 1;
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (native.func)(self, args)));
+        self.call_depth -= 1;
+        match result {
+            Ok(result) => match result {
+                Ok(value) => Ok(value),
+                Err(mut e) => {
+                    if e.frames.len() < 48 {
+                        e.frames.push(TraceFrame {
+                            function: native.name.to_string(),
+                            pos: None,
+                        });
+                    }
+                    Err(e)
+                }
+            },
+            Err(_) => Err(RuntimeError::new(format!(
+                "native function `{}` panicked",
+                native.name
+            ))),
+        }
+    }
+
+    fn take_stack(&mut self) -> Vec<Value> {
+        self.stack_pool.pop().unwrap_or_default()
+    }
+
+    fn return_stack(&mut self, mut stack: Vec<Value>) {
+        stack.clear();
+        if self.stack_pool.len() < 256 && stack.capacity() <= 65_536 {
+            self.stack_pool.push(stack);
+        }
+    }
+
+    fn take_env(&mut self, parent: Option<EnvRef>, capacity: usize) -> EnvRef {
+        if let Some(env) = self.env_pool.pop() {
+            {
+                let mut frame = env.borrow_mut();
+                frame.vars.reserve(capacity);
+                frame.parent = parent;
+            }
+            env
+        } else {
+            Env::with_capacity(parent, capacity)
+        }
+    }
+
+    /// Recycle a frame that is known not to contain closure literals, so it
+    /// cannot have been captured and cannot be part of a cycle.
+    fn finish_fresh_env(&mut self, env: EnvRef) {
+        if self.env_pool.len() >= 1024 || Rc::strong_count(&env) != 1 {
+            return;
+        }
+        {
+            let mut frame = env.borrow_mut();
+            frame.vars.clear();
+            frame.parent = None;
+        }
+        self.env_pool.push(env);
+    }
+
+    fn finish_env(&mut self, env: EnvRef, escaped: Option<&Value>) {
+        let captured = env.borrow().captured;
+        if captured {
+            self.release_scope(&env, escaped);
+            return;
+        }
+        if self.env_pool.len() >= 1024 || Rc::strong_count(&env) != 1 {
+            return;
+        }
+        {
+            let mut frame = env.borrow_mut();
+            frame.vars.clear();
+            frame.parent = None;
+        }
+        self.env_pool.push(env);
+    }
+
+    fn call_closure_slice(&mut self, closure: &Closure, args: &[Value]) -> VResult<Value> {
         if self.call_depth >= self.max_call_depth {
             return Err(RuntimeError::new(format!(
                 "call stack overflow while calling `{}`",
                 closure.proto.name
             )));
         }
-        self.note_cycle_work(1);
         let proto = &closure.proto;
         let argc = args.len();
         let fixed = proto.fixed_params();
@@ -195,40 +263,72 @@ impl Vm {
                 proto.name
             )));
         }
-        let env = Env::new(Some(closure.env.clone()));
-        self.register_env(&env);
-        let mut args = args.into_iter();
-        for (i, name) in proto.params.iter().enumerate().take(fixed.min(argc)) {
-            if let Some(value) = args.next() {
-                Env::define(&env, name.clone(), value);
-            } else {
-                break;
+        let consumed = fixed.min(argc);
+        let env = self.take_env(Some(closure.env.clone()), proto.params.len());
+        {
+            let mut frame = env.borrow_mut();
+            frame.vars.reserve(proto.params.len().saturating_sub(argc));
+            for (name, value) in proto.params.iter().take(consumed).zip(args) {
+                frame.vars.push(name.clone(), value.clone());
             }
-            let _ = i;
-        }
-        if proto.variadic {
-            let rest: Vec<Value> = args.collect();
-            if let Some(name) = proto.params.last() {
-                Env::define(&env, name.clone(), Value::list(rest));
+            if proto.variadic {
+                let rest: Vec<Value> = args[consumed..].to_vec();
+                if let Some(name) = proto.params.last() {
+                    frame.vars.push(name.clone(), Value::list(rest));
+                }
             }
         }
-        let frame_env = env.clone();
-        let previous = self.current_protos.clone();
-        self.current_protos = closure.protos.clone();
+        // Frames without closure literals cannot participate in a cycle, so
+        // they avoid the active-frame table and the extra reference needed to
+        // inspect the frame after `exec`.
+        let frame_env = if proto.has_closures {
+            Some(env.clone())
+        } else {
+            None
+        };
+        let previous = if proto.has_closures {
+            Some(self.current_protos.clone())
+        } else {
+            None
+        };
+        if previous.is_some() {
+            self.current_protos = closure.protos.clone();
+        }
         self.call_depth += 1;
         let env_mark = self.active_envs.len();
-        self.active_envs.push(frame_env.clone());
-        let result = match catch_unwind(AssertUnwindSafe(|| self.exec(proto, env, argc))) {
-            Ok(result) => result,
-            Err(_) => Err(RuntimeError::new(format!(
-                "function `{}` panicked",
-                closure.proto.name
-            ))),
-        };
+        if let Some(frame_env) = &frame_env {
+            self.active_envs.push(frame_env.clone());
+        }
+        let mut stack = self.take_stack();
+        let result = self.exec(proto, env.clone(), argc, &mut stack);
+        self.return_stack(stack);
         self.active_envs.truncate(env_mark);
         self.call_depth -= 1;
-        self.current_protos = previous;
-        self.release_scope(&frame_env, result.as_ref().ok());
+        if let Some(previous) = previous {
+            self.current_protos = previous;
+        }
+        match frame_env {
+            Some(frame_env) => {
+                drop(env);
+                self.finish_env(frame_env, result.as_ref().ok());
+            }
+            None => self.finish_fresh_env(env),
+        }
+        result
+    }
+
+    fn call_from_stack(
+        &mut self,
+        callee: Value,
+        stack: &mut Vec<Value>,
+        count: usize,
+    ) -> VResult<Value> {
+        if stack.len() < count {
+            return Err(RuntimeError::new("internal stack underflow while calling"));
+        }
+        let base = stack.len() - count;
+        let result = self.call_with_args(callee, &stack[base..]);
+        stack.truncate(base);
         result
     }
 
@@ -488,9 +588,9 @@ impl Vm {
         proto: &Rc<FunctionProto>,
         start_env: EnvRef,
         argc: usize,
+        stack: &mut Vec<Value>,
     ) -> VResult<Value> {
         let mut env = start_env;
-        let mut stack: Vec<Value> = Vec::new();
         let mut pc = 0usize;
 
         while pc < proto.code.len() {
@@ -539,9 +639,39 @@ impl Vm {
             match &instr.op {
                 Op::Lit(constant) => stack.push(const_to_value(constant)),
                 Op::Get(name) => {
-                    let value = vtry!(Env::get(&env, name)
+                    let value = vtry!(Env::get_cached(&env, name, &instr.cache)
                         .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
                     stack.push(value);
+                }
+                Op::GetBinaryConst(name, op, constant) => {
+                    let left = vtry!(Env::get_cached(&env, name, &instr.cache)
+                        .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
+                    let result = match compare_const(*op, &left, constant) {
+                        Some(ordering) => Value::Bool(ordering),
+                        None => vtry!(self.binary_value(*op, left, const_to_value(constant))),
+                    };
+                    stack.push(result);
+                }
+                Op::BinaryConst(op, constant) => {
+                    let left = pop!();
+                    let result = match compare_const(*op, &left, constant) {
+                        Some(ordering) => Value::Bool(ordering),
+                        None => vtry!(self.binary_value(*op, left, const_to_value(constant))),
+                    };
+                    stack.push(result);
+                }
+                Op::SetBinaryConst(name, op, constant) => {
+                    let left = vtry!(Env::get_cached(&env, name, &instr.cache)
+                        .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
+                    let value = match compare_const(*op, &left, constant) {
+                        Some(ordering) => Value::Bool(ordering),
+                        None => vtry!(self.binary_value(*op, left, const_to_value(constant))),
+                    };
+                    if !Env::set_cached(&env, name, value, &instr.cache) {
+                        fail!(format!(
+                            "cannot assign to `{name}` because it is not defined; use `:=` to define it"
+                        ));
+                    }
                 }
                 Op::Define(name) => {
                     let value = pop!();
@@ -549,7 +679,7 @@ impl Vm {
                 }
                 Op::Set(name) => {
                     let value = pop!();
-                    if !Env::set_existing(&env, name, value) {
+                    if !Env::set_cached(&env, name, value, &instr.cache) {
                         fail!(format!(
                             "cannot assign to `{name}` because it is not defined; use `:=` to define it"
                         ));
@@ -585,7 +715,7 @@ impl Vm {
                     let range = vtry!(
                         RangeValue::new(start, end, *inclusive, 1).map_err(RuntimeError::new)
                     );
-                    stack.push(Value::Range(range));
+                    stack.push(Value::range(range));
                 }
                 Op::Index => {
                     let index = pop!();
@@ -649,11 +779,62 @@ impl Vm {
                     if stack.len() < count + 1 {
                         fail!("internal stack underflow while calling");
                     }
-                    let args = stack.split_off(stack.len() - count);
-                    let callee = pop!();
-                    let result = vtry!(self.call_value(callee, args));
+                    let base = stack.len() - count;
+                    let callee = stack.remove(base - 1);
+                    let result = vtry!(self.call_from_stack(callee, stack, *count));
                     stack.push(result);
-                    self.maybe_collect_cycles(&stack);
+                    self.maybe_collect_cycles(stack.as_slice());
+                }
+                Op::CallNameBinaryConstArg(callee_name, arg_name, op, constant) => {
+                    let callee = vtry!(Env::get_cached(&env, callee_name, &instr.cache)
+                        .ok_or_else(|| {
+                            RuntimeError::new(format!("undefined name `{callee_name}`"))
+                        }));
+                    let left = vtry!(Env::get_cached(&env, arg_name, &instr.cache2).ok_or_else(
+                        || { RuntimeError::new(format!("undefined name `{arg_name}`")) }
+                    ));
+                    let arg = vtry!(self.binary_value(*op, left, const_to_value(constant)));
+                    let result = vtry!(self.call_with_args(callee, &[arg]));
+                    stack.push(result);
+                    self.maybe_collect_cycles(stack.as_slice());
+                }
+                Op::ReturnIfBinaryConst(name, op, constant, ret) => {
+                    let left = vtry!(Env::get_cached(&env, name, &instr.cache)
+                        .ok_or_else(|| RuntimeError::new(format!("undefined name `{name}`"))));
+                    let hit = match compare_const(*op, &left, constant) {
+                        Some(hit) => hit,
+                        None => {
+                            let condition = vtry!(self.binary_value(
+                                *op,
+                                left.clone(),
+                                const_to_value(constant),
+                            ));
+                            condition.truthy()
+                        }
+                    };
+                    if hit {
+                        let value = match ret {
+                            Some(ret) => vtry!(Env::get_cached(&env, ret, &instr.cache2)
+                                .ok_or_else(|| {
+                                    RuntimeError::new(format!("undefined name `{ret}`"))
+                                })),
+                            None => left,
+                        };
+                        return Ok(value);
+                    }
+                }
+                Op::ReturnConst(constant) => {
+                    return Ok(const_to_value(constant));
+                }
+                Op::ReturnName(name) => {
+                    let value = vtry!(Env::get_cached(&env, name, &instr.cache)
+                        .ok_or_else(|| RuntimeError::new(format!("undefined name `{name}`"))));
+                    return Ok(value);
+                }
+                Op::ReturnBinary(op) => {
+                    let right = pop!();
+                    let left = pop!();
+                    return self.binary_value(*op, left, right);
                 }
                 Op::Return => {
                     return Ok(stack.pop().unwrap_or(Value::Nil));
@@ -662,14 +843,26 @@ impl Vm {
                     let Some(function) = self.current_protos.get(*index).cloned() else {
                         fail!("internal error: closure index out of range");
                     };
-                    env.borrow_mut().captured = true;
+                    let register = {
+                        let mut frame = env.borrow_mut();
+                        frame.captured = true;
+                        if frame.registered {
+                            false
+                        } else {
+                            frame.registered = true;
+                            true
+                        }
+                    };
+                    if register {
+                        self.register_env(&env);
+                    }
                     stack.push(Value::Closure(Rc::new(Closure {
                         proto: function,
                         env: env.clone(),
                         protos: self.current_protos.clone(),
                     })));
                     self.note_cycle_work(1);
-                    self.maybe_collect_cycles(&stack);
+                    self.maybe_collect_cycles(stack.as_slice());
                 }
                 Op::IterInit => {
                     let value = pop!();
@@ -687,8 +880,9 @@ impl Vm {
                     }
                 }
                 Op::EnterScope => {
+                    // Registration is deferred until a closure actually
+                    // captures the scope; most loop scopes never do.
                     let child = Env::child(&env);
-                    self.register_env(&child);
                     self.active_envs.push(child.clone());
                     env = child;
                 }
@@ -1047,7 +1241,39 @@ impl Vm {
         }
     }
 
+    #[inline]
     fn binary_value(&mut self, op: BinCode, left: Value, right: Value) -> VResult<Value> {
+        // Integer arithmetic is by far the most common case in loops and
+        // recursive numeric code; keep it out of the generic value paths.
+        if let (Value::Int(a), Value::Int(b)) = (&left, &right) {
+            match op {
+                BinCode::Add => {
+                    return a
+                        .checked_add(*b)
+                        .map(Value::Int)
+                        .ok_or_else(|| RuntimeError::new("integer overflow in addition"));
+                }
+                BinCode::Sub => {
+                    return a
+                        .checked_sub(*b)
+                        .map(Value::Int)
+                        .ok_or_else(|| RuntimeError::new("integer overflow in subtraction"));
+                }
+                BinCode::Mul => {
+                    return a
+                        .checked_mul(*b)
+                        .map(Value::Int)
+                        .ok_or_else(|| RuntimeError::new("integer overflow in multiplication"));
+                }
+                BinCode::Eq => return Ok(Value::Bool(a == b)),
+                BinCode::Ne => return Ok(Value::Bool(a != b)),
+                BinCode::Lt => return Ok(Value::Bool(a < b)),
+                BinCode::Le => return Ok(Value::Bool(a <= b)),
+                BinCode::Gt => return Ok(Value::Bool(a > b)),
+                BinCode::Ge => return Ok(Value::Bool(a >= b)),
+                _ => {}
+            }
+        }
         match op {
             BinCode::Add => add_values(left, right),
             BinCode::Sub => numeric_op(
@@ -1167,6 +1393,41 @@ fn value_len(value: &Value) -> VResult<usize> {
             "{} has no length",
             other.type_name()
         ))),
+    }
+}
+
+/// Evaluate `value op constant` when both sides are primitives. Returns `None`
+/// for operators or types that need the general value machinery.
+#[inline]
+fn compare_const(op: BinCode, left: &Value, constant: &Const) -> Option<bool> {
+    if !matches!(
+        op,
+        BinCode::Eq | BinCode::Ne | BinCode::Lt | BinCode::Le | BinCode::Gt | BinCode::Ge
+    ) {
+        return None;
+    }
+    let ordering = match (left, constant) {
+        (Value::Int(a), Const::Int(b)) => Some(a.cmp(b)),
+        (Value::Float(a), Const::Float(b)) => a.partial_cmp(b),
+        (Value::Int(a), Const::Float(b)) => (*a as f64).partial_cmp(b),
+        (Value::Float(a), Const::Int(b)) => a.partial_cmp(&(*b as f64)),
+        (Value::Text(a), Const::Text(b)) => Some(a.as_ref().cmp(b.as_str())),
+        (Value::Bool(a), Const::Bool(b)) if matches!(op, BinCode::Eq | BinCode::Ne) => {
+            return Some((a == b) == matches!(op, BinCode::Eq));
+        }
+        (Value::Nil, Const::Nil) if matches!(op, BinCode::Eq | BinCode::Ne) => {
+            return Some(matches!(op, BinCode::Eq));
+        }
+        _ => return None,
+    };
+    match op {
+        BinCode::Eq => Some(ordering == Some(Ordering::Equal)),
+        BinCode::Ne => Some(ordering != Some(Ordering::Equal)),
+        BinCode::Lt => ordering.map(|o| o == Ordering::Less),
+        BinCode::Le => ordering.map(|o| o != Ordering::Greater),
+        BinCode::Gt => ordering.map(|o| o == Ordering::Greater),
+        BinCode::Ge => ordering.map(|o| o != Ordering::Less),
+        _ => None,
     }
 }
 
@@ -1354,7 +1615,7 @@ fn make_range(start: Value, end: Value, inclusive: bool) -> VResult<Value> {
         return Err(RuntimeError::new("range bounds must be integers"));
     };
     RangeValue::new(start, end, inclusive, 1)
-        .map(Value::Range)
+        .map(Value::range)
         .map_err(RuntimeError::new)
 }
 
@@ -1432,6 +1693,7 @@ mod tests {
             required: 0,
             variadic: false,
             code: Vec::new(),
+            has_closures: false,
             pos: Pos::new(0, 1),
         });
         Value::Closure(Rc::new(Closure {

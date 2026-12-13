@@ -41,9 +41,9 @@ pub fn install(env: &mut Globals) {
         ("csv_parse", b_csv_parse),
         ("csv_encode", b_csv_encode),
     ];
-    env.insert("json".into(), json);
-    env.insert("csv".into(), csv);
-    env.insert("maps".into(), maps);
+    env.insert("json".to_string(), json);
+    env.insert("csv".to_string(), csv);
+    env.insert("maps".to_string(), maps);
     for (name, func) in globals {
         env.insert((*name).to_string(), native(name, *func));
     }

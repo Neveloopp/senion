@@ -25,7 +25,7 @@ use crate::vm::Vm;
 type Native = fn(&mut Vm, &[Value]) -> VResult<Value>;
 
 fn native(name: &'static str, func: Native) -> Value {
-    Value::Native(crate::value::NativeFn { name, func })
+    Value::native(name, func)
 }
 
 fn namespace(entries: &[(&'static str, Native)]) -> Value {
@@ -67,9 +67,9 @@ pub fn install(vm: &mut Vm) {
     ]);
     let root = vm.root.clone();
     let mut env = root.borrow_mut();
-    env.vars.insert("http".into(), http);
-    env.vars.insert("web".into(), web);
-    env.vars.insert("url".into(), url);
+    env.vars.insert("http".to_string(), http);
+    env.vars.insert("web".to_string(), web);
+    env.vars.insert("url".to_string(), url);
 }
 
 // ---------------------------------------------------------------------------
@@ -779,10 +779,7 @@ fn web_serve_static(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 3, "web.serve_static")?;
     let port = int_arg(args, 0, "web.serve_static")?;
     let root = std::path::PathBuf::from(text_arg(args, 1, "web.serve_static")?);
-    let handler = Value::Native(crate::value::NativeFn {
-        name: "web.static_handler",
-        func: static_handler,
-    });
+    let handler = Value::native("web.static_handler", static_handler);
     // The static root is passed through a tiny wrapper stored in the VM's root.
     let key = format!("%static{}", vm.random_u64());
     let root = root

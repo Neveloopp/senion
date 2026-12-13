@@ -175,3 +175,40 @@ test("cierres mutuamente recursivos", fn()
     end
     assert(f(10) == "a")
 end)
+
+test("caché de variables respeta el sombreado local", fn()
+    externo := 1
+    fn leer()
+        i := 0
+        vistos := []
+        while i < 2 do
+            push(vistos, externo)
+            when i == 0 then
+                externo := 2
+            end
+            i += 1
+        end
+        return vistos
+    end
+    assert(leer() == [1, 2])
+end)
+
+test("retornos y condiciones fusionados", fn()
+    fn minimo(n)
+        when n < 2 then
+            return n
+        end
+        return n * 2
+    end
+    assert(minimo(1) == 1)
+    assert(minimo(7) == 14)
+
+    fn identidad(x)
+        return x
+    end
+    assert(identidad(9) == 9)
+
+    texto := "a"
+    assert(texto < "b")
+    assert(texto != "b")
+end)

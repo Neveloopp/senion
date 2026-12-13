@@ -3,13 +3,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::diag::{RuntimeError, VResult};
-use crate::value::{IterState, Map, NativeFn, Value};
+use crate::value::{IterState, Map, Value};
 use crate::vm::Vm;
 
 pub type Native = fn(&mut Vm, &[Value]) -> VResult<Value>;
 
 pub fn native(name: &'static str, func: Native) -> Value {
-    Value::Native(NativeFn { name, func })
+    Value::native(name, func)
 }
 
 pub fn namespace(entries: &[(&'static str, Native)]) -> Value {

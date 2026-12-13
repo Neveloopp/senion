@@ -129,8 +129,8 @@ pub fn install(env: &mut Globals) {
         ("pick", b_pick),
         ("omit", b_omit),
     ];
-    env.insert("lists".into(), lists);
-    env.insert("dicts".into(), dicts);
+    env.insert("lists".to_string(), lists);
+    env.insert("dicts".to_string(), dicts);
     for (name, func) in globals {
         env.insert((*name).to_string(), native(name, *func));
     }

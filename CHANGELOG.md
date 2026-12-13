@@ -2,6 +2,47 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.2] — 2026-12-12
+
+Segunda beta pública. Sigue sin declararse estable: quedan pendientes **F6** (`bytes`, respuestas binarias, streaming y `multipart/form-data`), los módulos nativos de la sección C y los ciclos formados solo por listas o mapas. Esta entrega se centra en rendimiento, memoria y documentación.
+
+### Añadido
+
+- `SENION_MEMORY_REPORT=1` imprime `peak-rss` al terminar, leído de `VmHWM` en `/proc/self/status`; medir dentro del proceso evita heredar el pico del lanzador.
+- Cachés inline por instrucción para lectura, escritura y llamadas, con validación de nombre e índice.
+- Superinstrucciones `GetBinaryConst`, `BinaryConst`, `SetBinaryConst`, `CallNameBinaryConstArg`, `ReturnName`, `ReturnConst`, `ReturnBinary` y `ReturnIfBinaryConst`.
+- `when` usado como sentencia compila sus ramas en modo sentencia, sin construir y descartar `nil`.
+- Pruebas de regresión para el sombreado de la caché de variables y los retornos fusionados.
+
+### Cambiado
+
+- `Value` baja de 32 a 24 bytes: `RangeValue` y `NativeFn` se guardan tras `Rc`.
+- Los parámetros se enlazan con `Vars::push`; los marcos sin literales de cierre se reciclan en un pool mediante `finish_fresh_env`.
+- Los entornos de `for` y de las ramas solo se registran en el colector cuando un cierre los captura.
+- La resolución de variables ocurre en runtime con caché por instrucción. Un enlace local creado después de una lectura cacheada de un entorno externo sigue sombreando al externo.
+- La documentación de arquitectura y lenguaje describe el bytecode en memoria, las cachés, el pooling y el colector.
+- **F10/F11 (parcial):** se midieron arranque, memoria, `fib(30)`, bucle de 10M y tamaño del binario. Los objetivos se cumplen en Linux x86_64; la comparación automática en CI queda pendiente.
+
+### Rendimiento
+
+Medido el 2026-12-12 en Linux x86_64 (musl, `release`) con el binario de 1.730.824 bytes (~1,7 MB) y CPython 3.13.18 como referencia:
+
+| Prueba | Senion | CPython | Objetivo |
+| --- | ---: | ---: | --- |
+| Arranque con `echo("hola")` | 1,8 ms (mediana) | — | ≤10 ms |
+| `sen --version` | 0,7 ms (mediana) | — | — |
+| `fib(30)` | 272,7 ms (mediana) | 117,4 ms | ≤3× (~2,3×) |
+| Bucle `while` de 10M | 984,9 ms (mediana) | 815,4 ms | ≤3× (~1,2×) |
+| 200.000 mapas de una clave | 44,2 MB RSS | — | ≤80 MB |
+| `echo("hola")` | 1,5 MB RSS | — | ≤6 MB |
+
+### Pendiente
+
+- **F6:** tipo `bytes`, respuesta binaria, descarga por streaming y `multipart/form-data`.
+- Módulos nativos `sen_fetch`, `sen_ws` y `sen_crypto`, incluido TLS con `rustls` y `webpki-roots`.
+- Ciclos formados únicamente por listas o mapas, sin un entorno de cierre que los ancle.
+- Probar contra una release real `sen upgrade`, `install.ps1` y el job de Android.
+
 ## [1.0.0-beta.1] — 2026-12-11
 
 Primera beta pública del lenguaje y su implementación de referencia. **No es una versión estable**: quedan pendientes el tipo `bytes`, los ciclos de cierres que escapan y los objetivos de rendimiento.

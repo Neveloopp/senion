@@ -46,7 +46,7 @@ En Windows instala en `%LOCALAPPDATA%\Programs\senion` y modifica el `PATH` del 
 | `SENION_FORCE_BUILD=1` | Compila con Cargo desde el árbol actual. |
 
 ```bash
-SENION_VERSION=1.0.0-beta.1 sh install.sh
+SENION_VERSION=1.0.0-beta.2 sh install.sh
 SENION_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 

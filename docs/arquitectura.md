@@ -8,7 +8,7 @@ Senion es un intérprete de bytecode escrito en Rust, sin dependencias externas.
 - **Cero crates.** Solo `std`. No hay `serde`, `tokio`, `clap` ni un runtime asíncrono.
 - **Arranque rápido.** No hay fase de enlace, caché en disco ni servidor de lenguaje.
 - **Diagnósticos útiles.** Cada instrucción conserva archivo y línea; los errores muestran una traza.
-- **Portabilidad.** El bytecode es un formato binario propio, independiente de la plataforma.
+- **Portabilidad.** El bytecode es una estructura en memoria; el único artefacto portable es el código `.sen`.
 
 No es un objetivo competir en rendimiento con lenguajes compilados nativamente ni soportar hilos, clases, macros o metaprogramación.
 
@@ -105,7 +105,7 @@ El compilador recorre el AST y emite instrucciones para una máquina de pila. Ca
 
 Decisiones destacadas:
 
-- **Ámbitos.** Las variables se resuelven en tiempo de compilación; `Get`/`Define`/`Set` llevan el nombre. Los bloques de `when` y los bucles no crean ámbitos léxicos, pero cada iteración de `for` abre un entorno para capturar el valor correcto en cierres.
+- **Ámbitos.** El compilador valida nombres y emite `Get`/`Define`/`Set` con el nombre; la resolución final ocurre en runtime sobre la cadena de entornos. Los bloques de `when` y los bucles no crean ámbitos léxicos, pero cada iteración de `for` abre un entorno para capturar el valor correcto en cierres, y solo se registra en el colector si un cierre lo captura.
 - **Cortocircuito.** `and`, `or` y `??` se compilan con saltos; `and`/`or` normalizan el resultado a booleano, `??` solo sustituye `nil`.
 - **Pipelines.** `x |> f(a)` se compila como `f(x, a)`. Si la derecha no es una llamada, se compila como una llamada con `x` como único argumento.
 - **Patrones.** `match` usa `TryPat`/`BindPat` para probar y enlazar sin construir estructuras temporales.
@@ -129,12 +129,15 @@ Instrucciones principales:
 | Estructuras | `MakeList`, `MakeMap`, `MakeRange`, `Index`, `IndexOpt`, `SetIndex`, `Field`, `FieldOpt`, `SetField` |
 | Operadores | `Unary`, `Binary` (`Add`, `Sub`, `Mul`, `Div`, `FloorDiv`, `Mod`, `Pow`, comparaciones, `In`, rangos) |
 | Control | `Jump`, `JumpIfFalse`, `JumpIfNotNil` |
-| Funciones | `Call`, `Return`, `MakeClosure`, `HasArg` |
+| Funciones | `Call`, `CallNameBinaryConstArg`, `Return`, `ReturnName`, `ReturnConst`, `ReturnBinary`, `ReturnIfBinaryConst`, `MakeClosure`, `HasArg` |
+| Fusionadas | `GetBinaryConst`, `BinaryConst`, `SetBinaryConst` |
 | Iteración | `IterInit`, `IterNext`, `EnterScope`, `ExitScope` |
 | Patrones | `BindPat`, `TryPat`, `CheckType`, `HasKey`, `ListRest` |
 | Utilidades | `IndexConst`, `Len`, `ToText`, `Fail` |
 
 `IndexOpt` y `FieldOpt` implementan `?.[clave]` y `?.campo`; el compilador también los emite para el lado izquierdo de `??`, de modo que un campo ausente se convierte en `nil`.
+
+Las superinstrucciones evitan pasos intermedios en los patrones más frecuentes: `GetBinaryConst("n", Lt, 2)` resuelve el nombre, compara con la constante y deja un booleano; `ReturnIfBinaryConst` fusiona `when n < 2 then return n end`; `CallNameBinaryConstArg` resuelve la función y calcula el argumento. Los nombres de cada instrucción se cachean junto a su índice de entorno y se validan antes de usarse.
 
 ## Máquina virtual
 
@@ -142,8 +145,9 @@ La VM es una máquina de pila de un solo hilo.
 
 - **Pila de valores.** Cada función tiene su marco lógico; las instrucciones consumen y producen `Value`.
 - **Entornos.** `Env` es un mapa de nombres a valores con un puntero al entorno padre. Las funciones y cierres capturan el entorno léxico.
-- **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
-- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Además, un colector de ciclos mantiene un registro débil de entornos y, tras suficiente trabajo, marca los alcanzables desde las raíces y limpia los demás. Eso reclama los cierres mutuamente recursivos que escapan. Los ciclos formados únicamente por listas o mapas (por ejemplo, un mapa que se contiene a sí mismo) aún pueden retener memoria.
+- **Cachés.** Cada instrucción que usa un nombre guarda una caché `(profundidad, índice)` y valida la clave antes de reutilizarla. La caché local se comprueba en el sitio; si apunta a un entorno externo, primero se busca un enlace local para preservar el sombreado dinámico.
+- **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). Mide 24 bytes: `RangeValue` y `NativeFn` se guardan tras un `Rc` para no engordar cada valor de la pila. `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
+- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Además, un colector de ciclos mantiene un registro débil de entornos y, tras suficiente trabajo, marca los alcanzables desde las raíces y limpia los demás. Eso reclama los cierres mutuamente recursivos que escapan. Los marcos sin literales de cierre no entran en la tabla de marcos activos y se reciclan en un pool. Los ciclos formados únicamente por listas o mapas (por ejemplo, un mapa que se contiene a sí mismo) aún pueden retener memoria.
 - **Llamadas.** `call_value` comprueba la aridad, crea el entorno, enlaza parámetros, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de unos 700 marcos para evitar desbordar la pila nativa.
 - **Iteradores.** `IterState` abstrae listas, texto, mapas y rangos; `for` usa `IterInit`/`IterNext`.
 - **Errores.** `RuntimeError` guarda mensaje y traza. La VM la enriquece con cada marco y la CLI la renderiza con `SourceMap`.
@@ -226,10 +230,22 @@ La columna es aproximada: se calcula la indentación de la línea. No hay interv
 
 ## Rendimiento y recursos
 
+Medición del 2026-12-12 en Linux x86_64 (musl, `release`), con el binario de ~1,7 MB:
+
+| Prueba | Senion | CPython 3.13.18 | Objetivo |
+| --- | ---: | ---: | --- |
+| `echo("hola")` | 1,8 ms de mediana; 1,5 MB RSS | — | ≤10 ms; ≤6 MB |
+| `sen --version` | 0,7 ms; 0,9 MB RSS | — | — |
+| `fib(30)` | 272,7 ms de mediana | 117,4 ms | ≤3× |
+| Bucle `while` de 10M | 984,9 ms de mediana | 815,4 ms | ≤3× |
+| 200.000 mapas de una clave | 44,2 MB RSS | — | ≤80 MB |
+
 - El bytecode se compila en cada arranque; no hay JIT ni caché en disco.
-- Los valores pequeños se copian; listas y mapas se comparten por `Rc`.
+- `Value` mide 24 bytes; listas y mapas se comparten por `Rc`.
 - El colector de entornos se activa cada 512 unidades de trabajo, no en cada instrucción.
+- Los marcos sin literales de cierre se reciclan y los ámbitos solo se registran cuando un cierre los captura.
 - Los ciclos de datos sin entornos siguen dependiendo del conteo de referencias.
+- `SENION_MEMORY_REPORT=1` imprime el pico de RSS (`VmHWM`) al terminar.
 - El servidor lee peticiones en paralelo, pero ejecuta los handlers de uno en uno; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
 
 ## Pruebas de la implementación

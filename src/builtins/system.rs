@@ -44,13 +44,13 @@ pub fn install(env: &mut Globals) {
         ("now", b_time_now_s),
         ("unix_ms", b_time_now_ms),
     ];
-    env.insert("math".into(), math);
-    env.insert("fs".into(), fs);
-    env.insert("path".into(), path);
-    env.insert("time".into(), time);
-    env.insert("rand".into(), rand);
-    env.insert("proc".into(), proc);
-    env.insert("os".into(), os);
+    env.insert("math".to_string(), math);
+    env.insert("fs".to_string(), fs);
+    env.insert("path".to_string(), path);
+    env.insert("time".to_string(), time);
+    env.insert("rand".to_string(), rand);
+    env.insert("proc".to_string(), proc);
+    env.insert("os".to_string(), os);
     for (name, func) in globals {
         env.insert((*name).to_string(), native(name, *func));
     }
