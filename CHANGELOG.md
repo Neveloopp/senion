@@ -19,6 +19,7 @@ Quinta beta pública. Corrige un fallo del colector de ciclos, acelera mapas gra
 - `tools/test_fetch.py`: regresión de credenciales, CR/LF y proxy, integrada en Makefile y CI.
 - `tools/bench.py`: benchmarks de 200.000 claves en un solo mapa, 200.000 cierres transitorios y lectura de local frente a global, con presupuestos de memoria.
 - `SENION_NO_CYCLE_COLLECT=1` desactiva el colector para medir su coste (y como escape).
+- Release `v1.0.0-beta.5` publicada con binarios para Linux, macOS, Windows y Termux; `sen upgrade` y `sen uninstall` verificados contra ella.
 
 ### Cambiado
 
