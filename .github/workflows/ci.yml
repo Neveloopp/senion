@@ -83,6 +83,9 @@ jobs:
       - name: Fetch hardening
         run: python3 tools/test_fetch.py ./target/release/sen
 
+      - name: Cycle collector stress
+        run: python3 tools/test_gc.py ./target/release/sen
+
       - name: Native WebSocket client
         run: python3 tools/test_ws.py ./target/release/sen
 

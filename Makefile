@@ -31,6 +31,7 @@ test: release
 	python3 tools/test_fetch.py $(SEN)
 	python3 tools/test_ws.py $(SEN)
 	python3 tools/test_install.py $(SEN)
+	python3 tools/test_gc.py $(SEN)
 
 ## check: comprobación estática del código y los ejemplos
 check: release

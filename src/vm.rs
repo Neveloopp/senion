@@ -41,6 +41,11 @@ pub struct Vm {
     /// When false, cycle collection is disabled (used for measuring and as an
     /// escape hatch). Transient closure cycles then leak until exit.
     cycle_collector: bool,
+    /// Number of native functions currently running. Natives can hold values
+    /// in Rust locals (a partially built `map` result, for example) that the
+    /// mark roots cannot see, so neither the collector nor the eager scope
+    /// release may run while one is active.
+    native_depth: usize,
     /// Reusable argument and operand-stack buffers. Recursive calls would
     /// otherwise allocate a `Vec` for every frame and every argument list.
     stack_pool: Vec<Vec<Value>>,
@@ -82,6 +87,7 @@ impl Vm {
             env_registry,
             pinned: Vec::new(),
             cycle_collector,
+            native_depth: 0,
             stack_pool: Vec::new(),
             env_pool: Vec::new(),
             cycle_work: 0,
@@ -169,8 +175,10 @@ impl Vm {
             return Err(RuntimeError::new("call stack overflow"));
         }
         self.call_depth += 1;
+        self.native_depth += 1;
         let result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (native.func)(self, args)));
+        self.native_depth -= 1;
         self.call_depth -= 1;
         match result {
             Ok(result) => match result {
@@ -231,9 +239,13 @@ impl Vm {
     }
 
     fn finish_env(&mut self, env: EnvRef, escaped: Option<&Value>) {
-        let captured = env.borrow().captured;
-        if captured {
-            self.release_scope(&env, escaped);
+        let _ = escaped;
+        if env.borrow().captured {
+            // Deciding reachability here is both expensive (it walks the whole
+            // global environment for every frame) and incomplete (a native can
+            // hold a closure the roots cannot see). Leave the scope to the
+            // periodic collector instead.
+            self.note_cycle_work(4);
             return;
         }
         if self.env_pool.len() >= 1024 || Rc::strong_count(&env) != 1 {
@@ -356,143 +368,6 @@ impl Vm {
         result
     }
 
-    /// True when `target` appears in the lexical parent chain of `env`.
-    fn env_chain_contains(env: &EnvRef, target: &EnvRef) -> bool {
-        let mut current = Some(env.clone());
-        while let Some(env) = current {
-            if Rc::ptr_eq(&env, target) {
-                return true;
-            }
-            current = env.borrow().parent.clone();
-        }
-        false
-    }
-
-    /// True when `value` can reach `target` through closures, lists, maps or
-    /// iterators. Used to decide whether a closing scope still has external
-    /// references and therefore cannot be cleared.
-    fn value_holds_target(value: &Value, target: &EnvRef, visited: &mut HashSet<usize>) -> bool {
-        match value {
-            Value::Closure(closure) => {
-                if Self::env_chain_contains(&closure.env, target) {
-                    return true;
-                }
-                Self::env_holds_target(&closure.env, target, visited)
-            }
-            Value::List(items) => {
-                let ptr = Rc::as_ptr(items) as *const () as usize;
-                if !visited.insert(ptr) {
-                    return false;
-                }
-                items
-                    .borrow()
-                    .iter()
-                    .any(|item| Self::value_holds_target(item, target, visited))
-            }
-            Value::Map(map) => {
-                let ptr = Rc::as_ptr(map) as *const () as usize;
-                if !visited.insert(ptr) {
-                    return false;
-                }
-                map.borrow()
-                    .values()
-                    .any(|item| Self::value_holds_target(item, target, visited))
-            }
-            Value::Iter(iterator) => {
-                let ptr = Rc::as_ptr(iterator) as *const () as usize;
-                if !visited.insert(ptr) {
-                    return false;
-                }
-                let iterator = iterator.borrow();
-                match &*iterator {
-                    IterState::List { data, .. } => data
-                        .iter()
-                        .any(|item| Self::value_holds_target(item, target, visited)),
-                    IterState::Map { entries, .. } => entries
-                        .iter()
-                        .any(|(_, item)| Self::value_holds_target(item, target, visited)),
-                    _ => false,
-                }
-            }
-            _ => false,
-        }
-    }
-
-    fn env_holds_target(env: &EnvRef, target: &EnvRef, visited: &mut HashSet<usize>) -> bool {
-        let ptr = Rc::as_ptr(env) as *const () as usize;
-        if !visited.insert(ptr) {
-            return false;
-        }
-        if Rc::ptr_eq(env, target) {
-            return true;
-        }
-        let (values, parent) = {
-            let env = env.borrow();
-            (
-                env.vars.values().cloned().collect::<Vec<_>>(),
-                env.parent.clone(),
-            )
-        };
-        if values
-            .iter()
-            .any(|value| Self::value_holds_target(value, target, visited))
-        {
-            return true;
-        }
-        match parent {
-            Some(parent) => Self::env_holds_target(&parent, target, visited),
-            None => false,
-        }
-    }
-
-    /// Break the reference cycle a scope can form with closures defined in it.
-    /// If a closure that captures the scope is still reachable from a root,
-    /// the scope is kept intact; otherwise its bindings are cleared so the
-    /// frame can be freed.
-    fn release_scope(&mut self, scope: &EnvRef, escaped: Option<&Value>) {
-        if !self.cycle_collector {
-            return;
-        }
-        if Rc::ptr_eq(scope, &self.root) || !scope.borrow().captured {
-            return;
-        }
-        if self.scope_is_reachable(scope, escaped) {
-            // The scope survives for now. Count the retained cycle so a later
-            // collection can reclaim it once the outside reference is gone.
-            self.cycle_work = self.cycle_work.saturating_add(4);
-            return;
-        }
-        let mut scope = scope.borrow_mut();
-        scope.vars.clear();
-        scope.parent = None;
-    }
-
-    fn scope_is_reachable(&self, scope: &EnvRef, escaped: Option<&Value>) -> bool {
-        let mut visited = HashSet::new();
-        for value in &self.pinned {
-            if Self::value_holds_target(value, scope, &mut visited) {
-                return true;
-            }
-        }
-        for active in &self.active_envs {
-            if Rc::ptr_eq(active, scope) {
-                continue;
-            }
-            if Self::env_holds_target(active, scope, &mut visited) {
-                return true;
-            }
-        }
-        if Self::env_holds_target(&self.root, scope, &mut visited) {
-            return true;
-        }
-        if let Some(value) = escaped {
-            if Self::value_holds_target(value, scope, &mut visited) {
-                return true;
-            }
-        }
-        false
-    }
-
     fn register_env(&mut self, env: &EnvRef) {
         if self.env_registry.len() >= 8192 {
             self.env_registry.retain(|weak| weak.strong_count() > 0);
@@ -509,7 +384,7 @@ impl Vm {
     /// in any environment. Native calls that never touch a closure leave the
     /// counter unchanged, so large data loops do not pay for a heap scan.
     fn maybe_collect_cycles(&mut self, extra: &[Value]) {
-        if !self.cycle_collector || self.cycle_work < 512 {
+        if !self.cycle_collector || self.native_depth > 0 || self.cycle_work < 512 {
             return;
         }
         self.cycle_work = 0;
@@ -522,7 +397,7 @@ impl Vm {
     /// cleared, which removes its outgoing references and lets `Rc` free the
     /// whole cycle.
     fn collect_env_cycles(&mut self, extra: &[Value]) {
-        if !self.cycle_collector {
+        if !self.cycle_collector || self.native_depth > 0 {
             return;
         }
         let mut envs = HashSet::new();
@@ -936,7 +811,10 @@ impl Vm {
                             {
                                 self.active_envs.pop();
                             }
-                            self.release_scope(&env, None);
+                            // Block scopes are left to the cycle collector;
+                            // clearing them here would be unsafe while a
+                            // native holds the closures that capture them.
+                            self.note_cycle_work(2);
                             env = parent;
                         }
                         None => fail!("internal error: scope underflow"),
@@ -1798,18 +1676,21 @@ mod tests {
     }
 
     #[test]
-    fn releases_temporary_self_capturing_closures() {
+    fn collects_temporary_self_capturing_closures() {
         let mut vm = Vm::new();
         let env = Env::new(Some(vm.root.clone()));
         env.borrow_mut().captured = true;
+        vm.register_env(&env);
         Env::define(&env, "f", closure("f", &env));
-        assert_eq!(Rc::strong_count(&env), 2);
 
-        vm.release_scope(&env, None);
+        let weak = Rc::downgrade(&env);
+        drop(env);
+        vm.collect_env_cycles(&[]);
 
-        assert_eq!(Rc::strong_count(&env), 1);
-        assert!(env.borrow().vars.is_empty());
-        assert!(env.borrow().parent.is_none());
+        assert!(
+            weak.upgrade().is_none(),
+            "temporary self-capturing scope was retained"
+        );
     }
 
     #[test]
@@ -1821,7 +1702,6 @@ mod tests {
         Env::define(&env, "f", closure("f", &env));
         Env::define(&vm.root, "keep", Value::list(vec![closure("f", &env)]));
 
-        vm.release_scope(&env, None);
         vm.collect_env_cycles(&[]);
 
         assert_eq!(env.borrow().vars.len(), 1);

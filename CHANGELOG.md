@@ -2,6 +2,18 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.6] — 2026-12-13
+
+Sexta beta pública. Atiende la auditoría dura de beta.5. **No es estable** mientras queden hallazgos abiertos (ver [`docs/PROGRESO.md`](PROGRESO.md)).
+
+### Corregido
+
+- **B-01 (crítico):** el colector de ciclos corría dentro de funciones nativas (`map`, `filter`, `reduce`, `sort_by`) que retienen el resultado en locales de Rust invisibles a las raíces, y vaciaba ámbitos de cierres vivos (`undefined name`). Ahora la recolección y la liberación de ámbitos se suspenden mientras hay una nativa activa (`native_depth`). Se eliminó `release_scope`, que recorría todo el entorno global por cada marco (coste cuadrático e incompleto). Prueba: `tools/test_gc.py` (1000/5000/20000 cierres vivos en `map`, `filter`, `reduce`, `sort_by`, listas, mapas y argumentos).
+
+### Cambiado
+
+- El código con muchos cierres es ~2× más rápido (200.000 cierres transitorios: de ~1,8 s a ~0,85 s) y sigue liberando memoria (~2 MB).
+
 ## [1.0.0-beta.5] — 2026-12-13
 
 Quinta beta pública. Corrige un fallo del colector de ciclos, acelera mapas grandes y variables globales, y endurece `fetch`. Sigue sin declararse estable.
