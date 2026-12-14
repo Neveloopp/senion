@@ -182,6 +182,11 @@ impl Lexer {
     }
 
     pub fn tokenize(mut self) -> PResult<Vec<Token>> {
+        // Ignore a leading UTF-8 byte order mark (Notepad and other Windows
+        // editors add one).
+        if matches!(self.chars.first(), Some('\u{feff}')) {
+            self.i = 1;
+        }
         let mut out = Vec::new();
         loop {
             let tok = self.next_token()?;
@@ -773,6 +778,13 @@ mod tests {
             .into_iter()
             .map(|t| t.kind)
             .collect()
+    }
+
+    #[test]
+    fn ignores_a_leading_utf8_bom() {
+        let k = kinds("\u{feff}x := 1");
+        assert!(matches!(k[0], TokenKind::Ident(ref name) if name == "x"));
+        assert!(k.iter().any(|t| matches!(t, TokenKind::Define)));
     }
 
     #[test]

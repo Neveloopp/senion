@@ -47,7 +47,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-01 | Crítico | completado | (commit B-01) | `tools/test_gc.py`, `tests/cycles.test.sen` | Recolección suspendida mientras hay nativas activas; `release_scope` eliminado (era cuadrático e incompleto); 1000/5000/20000 cierres vivos correctos |
 | B-02 | Media | completado | (commit B-02) | `tools/test_http.py` | 404 en recorrido de ruta |
 | B-03 | Media | completado | (commit B-03) | `tools/test_http.py` | chunked de entrada |
-| B-04 | Media | completado | | `tests/core.test.sen` | BOM UTF-8 |
+| B-04 | Media | completado | (commit B-04) | `src/lexer.rs` | BOM UTF-8 |
 | B-05 | Media | justificado | | docs | for/while: documentado por diseño |
 | B-06 | Baja | completado | (commit B-06/S-04) | `tools/test_http.py` | Content-Length negativo → 400 |
 | B-07 | Baja | completado | (commit B-07) | `tools/test_http.py` | URL absoluta en la petición |
@@ -101,3 +101,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - B-06/S-04: reglas de framing (Content-Length inválido/duplicado, CL+TE, TE no chunked) → 400. Pruebas crudas en `tools/test_http.py`.
 - B-03: `Transfer-Encoding: chunked` de entrada ahora se decodifica (antes llegaba vacío sin error). Prueba cruda en `tools/test_http.py`.
 - B-07: el `request target` en forma absoluta (`GET http://host/path`) ya se reduce a la ruta. Prueba cruda en `tools/test_http.py`.
+- B-04: el lexer ignora un BOM UTF-8 inicial. Test Rust `ignores_a_leading_utf8_bom`.
