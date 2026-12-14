@@ -60,7 +60,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-02 | Media | pendiente | | — | firma de releases |
 | S-03 | Media | justificado | | docs | proveedor TLS (decisión) |
 | S-04 | Media | completado | | `tools/test_http.py` | request smuggling |
-| S-05 | Baja | completado | | `tools/test_http.py` | symlinks en estáticos |
+| S-05 | Baja | completado | (commit S-05) | `tools/test_http.py` | symlinks en estáticos |
 | S-06 | Baja | completado | | `tools/test_http.py` | temporales de `http.*` |
 | S-07 | Baja | completado | | `tools/test_fetch.py` | `NO_PROXY=*` |
 | S-08 | Baja | completado | | `tools/test_fetch.py` | plazo cubre el cuerpo |
@@ -97,3 +97,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - (fecha) Arranque: creado este archivo con las instrucciones permanentes.
 - B-01: reproducido `map(range(1000), i -> make_adder(i))` → `undefined name n`. Causa: el colector corría dentro de nativas (`map`/`filter`/`reduce`) que retenían el resultado en locales Rust invisibles a las raíces. Arreglo: `native_depth` suspende el colector y la liberación de ámbitos mientras hay una nativa activa; se eliminó `release_scope` (recorría todo el global por marco: coste cuadrático e incompleto) y la recolección es periódica. Prueba: `tools/test_gc.py` (1000/5000/20000, `map`/`filter`/`reduce`/`sort_by`/listas/mapas/argumentos). Efecto lateral: 200k cierres transitorios bajan de ~1,8 s a ~0,85 s y siguen en ~2 MB.
 - B-02: el handler estático devolvía el texto `not found` (200). Ahora 404. Prueba en `tools/test_http.py` con petición cruda `GET /../secret.txt`.
+- S-05: el servidor estático seguía symlinks fuera de la raíz. Ahora canonicaliza y exige el prefijo de la raíz. Prueba con symlink en `tools/test_http.py`.

@@ -144,6 +144,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix="senion-http-") as temp:
         root = pathlib.Path(temp)
         (root / "x.bin").write_bytes(bytes([0, 1, 255, 16]))
+        outside = root.parent / "senion-outside.txt"
+        outside.write_text("secret")
+        has_symlink = False
+        try:
+            (root / "link.txt").symlink_to(outside)
+            has_symlink = True
+        except OSError:
+            pass
         (root / "server.sen").write_text(SERVER.replace("@PORT@", str(port)))
         (root / "static.sen").write_text(
             f'web.serve_static({static_port}, "{root}", '
@@ -180,6 +188,8 @@ def main():
             assert raw_status("127.0.0.1", static_port, "/x.bin") == 200
             assert raw_status("127.0.0.1", static_port, "/../secret.txt") == 404
             assert raw_status("127.0.0.1", static_port, "/nope.bin") == 404
+            if has_symlink:
+                assert raw_status("127.0.0.1", static_port, "/link.txt") == 404
         finally:
             stop(server)
             stop(static)

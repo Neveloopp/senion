@@ -1167,6 +1167,14 @@ fn static_handler(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     if safe.is_dir() {
         safe.push("index.html");
     }
+    // Resolve symlinks and refuse anything that escapes the root.
+    let safe = match safe.canonicalize() {
+        Ok(path) => path,
+        Err(_) => return web_not_found(vm, &[]),
+    };
+    if !safe.starts_with(std::path::Path::new(root.as_ref())) {
+        return web_not_found(vm, &[]);
+    }
     match std::fs::read(&safe) {
         Ok(bytes) => {
             let content_type = match safe.extension().and_then(|e| e.to_str()) {
