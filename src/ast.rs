@@ -76,6 +76,10 @@ pub enum ExprKind {
         callee: Box<Expr>,
         args: Vec<Expr>,
     },
+    OptionalCall {
+        callee: Box<Expr>,
+        args: Vec<Expr>,
+    },
     Index {
         obj: Box<Expr>,
         index: Box<Expr>,

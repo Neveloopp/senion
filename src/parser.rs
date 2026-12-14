@@ -1051,23 +1051,7 @@ impl Parser {
             match self.kind() {
                 TokenKind::LParen => {
                     self.bump();
-                    let mut args = Vec::new();
-                    loop {
-                        self.skip_newlines();
-                        if self.eat(|k| matches!(k, TokenKind::RParen)) {
-                            break;
-                        }
-                        args.push(self.expr()?);
-                        self.skip_newlines();
-                        if self.eat(|k| matches!(k, TokenKind::Comma)) {
-                            continue;
-                        }
-                        self.expect_kind(
-                            |k| matches!(k, TokenKind::RParen),
-                            "`)` after call arguments",
-                        )?;
-                        break;
-                    }
+                    let args = self.call_args()?;
                     let pos = expr.pos;
                     expr = Expr::new(
                         ExprKind::Call {
@@ -1115,6 +1099,16 @@ impl Parser {
                             },
                             pos,
                         );
+                    } else if self.eat(|k| matches!(k, TokenKind::LParen)) {
+                        let args = self.call_args()?;
+                        let pos = expr.pos;
+                        expr = Expr::new(
+                            ExprKind::OptionalCall {
+                                callee: Box::new(expr),
+                                args,
+                            },
+                            pos,
+                        );
                     } else {
                         let (name, _) = self.expect_field_name("a field name after `?.`")?;
                         let pos = expr.pos;
@@ -1131,6 +1125,28 @@ impl Parser {
             }
         }
         Ok(expr)
+    }
+
+    /// Arguments after an already-consumed `(`.
+    fn call_args(&mut self) -> PResult<Vec<Expr>> {
+        let mut args = Vec::new();
+        loop {
+            self.skip_newlines();
+            if self.eat(|k| matches!(k, TokenKind::RParen)) {
+                break;
+            }
+            args.push(self.expr()?);
+            self.skip_newlines();
+            if self.eat(|k| matches!(k, TokenKind::Comma)) {
+                continue;
+            }
+            self.expect_kind(
+                |k| matches!(k, TokenKind::RParen),
+                "`)` after call arguments",
+            )?;
+            break;
+        }
+        Ok(args)
     }
 
     fn primary(&mut self) -> PResult<Expr> {

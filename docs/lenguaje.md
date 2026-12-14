@@ -145,13 +145,14 @@ De menor a mayor precedencia:
 | `* / // %` | Multiplicación, división, división entera y módulo. |
 | unario `-`, `+`, `~` | Signo y complemento a uno. |
 | `**` | Potencia, asociativa a la derecha. |
-| `f(...)`, `obj[...]`, `obj.campo`, `obj?.[...]`, `obj?.campo` | Llamada, índice, campo y acceso opcional. |
+| `f(...)`, `obj[...]`, `obj.campo`, `obj?.[...]`, `obj?.campo`, `f?.(...)` | Llamada, índice, campo, acceso opcional y llamada opcional. |
 
 Detalles importantes:
 
 - `and` y `or` **siempre devuelven un booleano**, no el operando. Usa `??` si quieres conservar valores.
 - `??` sustituye `nil` y los campos o índices ausentes; no sustituye `false` ni `0`.
 - `?.` y `?.[]` devuelven `nil` si el objeto es `nil`, la clave no existe o el índice está fuera de rango. No ocultan errores de tipo: `1?.campo` sigue siendo un error.
+- `f?.(...)` solo llama si `f` no es `nil`; en caso contrario devuelve `nil` sin evaluar los argumentos.
 - `/` siempre produce `float`; `//` redondea hacia abajo y `%` sigue el signo del divisor: `-7 % 3 == 2`.
 - Los operadores bit a bit (`|`, `^`, `&`, `<<`, `>>`, `~`) exigen enteros; el desplazamiento debe estar entre 0 y 63. La precedencia es `|` < `^` < `&` < `<< >>` < `+ -` < `* / // %`, como en Python.
 - `+` concatena texto con texto, une listas y fusiona mapas. No convierte números a texto automáticamente.
@@ -168,6 +169,9 @@ echo(m?.usuario?.edad)        # nil
 echo(m?.inexistente ?? "—")   # —
 echo(m?.["usuario"]?.nombre)  # Ana
 echo(m.usuario.edad ?? 0)     # 0: ?? también tolera el campo ausente
+
+opcional := nil
+echo(opcional?.(1))           # nil: no se llama ni se evalúan los argumentos
 ```
 
 El acceso normal sigue siendo estricto: `m.inexistente` lanza `field not found`, lo que ayuda a detectar errores. Usa `?.` cuando la ausencia sea parte del contrato, por ejemplo en respuestas de APIs.

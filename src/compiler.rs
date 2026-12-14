@@ -537,6 +537,22 @@ impl Compiler {
                 }
                 ctx.emit(Op::Call(args.len()), expr.pos);
             }
+            ExprKind::OptionalCall { callee, args } => {
+                self.expr(ctx, callee)?;
+                let call_jump = ctx.emit(Op::JumpIfNotNil(0), expr.pos);
+                // Callee is nil: the arguments are not evaluated and the
+                // whole expression is nil.
+                ctx.emit(Op::Lit(Const::Nil), expr.pos);
+                let end_jump = ctx.emit(Op::Jump(0), expr.pos);
+                let call_at = ctx.code.len();
+                ctx.patch(call_jump, call_at);
+                for arg in args {
+                    self.expr(ctx, arg)?;
+                }
+                ctx.emit(Op::Call(args.len()), expr.pos);
+                let end = ctx.code.len();
+                ctx.patch(end_jump, end);
+            }
             ExprKind::Index { obj, index } => {
                 self.expr(ctx, obj)?;
                 self.expr(ctx, index)?;

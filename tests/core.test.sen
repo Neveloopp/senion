@@ -94,6 +94,18 @@ test("acceso opcional", fn()
     assert(([1, 2][9] ?? 0) == 0)
 end)
 
+test("llamada opcional", fn()
+    doble := fn(x) return x * 2 end
+    assert(doble?.(21) == 42)
+    nada := nil
+    # If the callee is nil the arguments are not evaluated.
+    assert(nada?.(panic("no debe evaluarse")) == nil)
+    ficha := {saludar: fn(nombre) return "hola " + nombre end}
+    assert(ficha.saludar?.("Ana") == "hola Ana")
+    assert(ficha?.inexistente?.() == nil)
+    assert((nada?.() ?? "sin función") == "sin función")
+end)
+
 test("control de flujo", fn()
     total := 0
     for n in 1..=10 do
