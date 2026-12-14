@@ -206,6 +206,12 @@ def main():
             )
             status, body = raw_response("127.0.0.1", port, chunked)
             assert status == 200 and body == b"hola!"
+            absolute = (
+                b"GET http://example.com/json HTTP/1.1\r\nHost: x\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            status, body = raw_response("127.0.0.1", port, absolute)
+            assert status == 200 and b"saludo" in body
             result = subprocess.run(
                 [sen, str(root / "client.sen")],
                 capture_output=True,

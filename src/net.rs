@@ -1237,6 +1237,18 @@ fn read_request(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().ok_or("missing method")?.to_uppercase();
     let raw_path = parts.next().ok_or("missing path")?;
+    // Accept the absolute-form request target required by RFC 9112 (a request
+    // line like `GET http://host/path HTTP/1.1`).
+    let raw_path = match raw_path
+        .strip_prefix("http://")
+        .or_else(|| raw_path.strip_prefix("https://"))
+    {
+        Some(rest) => match rest.find('/') {
+            Some(index) => &rest[index..],
+            None => "/",
+        },
+        None => raw_path,
+    };
     let (path, query) = match raw_path.split_once('?') {
         Some((path, query)) => (path, query),
         None => (raw_path, ""),
