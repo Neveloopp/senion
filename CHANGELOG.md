@@ -12,6 +12,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 - **S-02:** las releases se firman con Ed25519 (`SHA256SUMS.ed25519`) y GPG (`SHA256SUMS.asc`); `sen verify-release` valida la firma y `sen upgrade` verifica el instalador (firma y SHA-256) antes de ejecutarlo. `SENION_REQUIRE_SIGNATURE=1` hace obligatoria la verificación en los instaladores.
 - Operadores bit a bit `|`, `^`, `&`, `<<`, `>>`, `~` y sus asignaciones compuestas, con precedencia de Python.
 - **L-06:** llamada opcional `f?.(...)`: si el destinatario es `nil` devuelve `nil` y no evalúa los argumentos.
+- **L-04:** `format`/`text.format` con `{}`, `{0}` y `{nombre}`, usando la misma conversión que la interpolación.
 - `tools/test_gc.py`: estrés del colector con 1000/5000/20000 cierres vivos.
 - `tools/fuzz_smoke.py`: 300 entradas pseudoaleatorias a `sen check` sin pánico ni caída, en CI.
 - Job `audit` con `cargo deny` y comprobación de que no hay `unsafe` en `src/`.

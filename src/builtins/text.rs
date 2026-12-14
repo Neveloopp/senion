@@ -40,6 +40,7 @@ pub fn install(env: &mut Globals) {
         ("escape_html", b_escape_html),
         ("unescape_html", b_unescape_html),
         ("is_blank", b_is_blank),
+        ("format", b_format),
     ]);
     let globals: &[(&'static str, super::Native)] = &[
         ("split", b_split),
@@ -67,6 +68,7 @@ pub fn install(env: &mut Globals) {
         ("pad_right", b_pad_right),
         ("ord", b_ord),
         ("chr", b_chr),
+        ("format", b_format),
     ];
     env.insert("text".to_string(), text);
     for (name, func) in globals {
@@ -526,4 +528,90 @@ fn b_contains_generic(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         }
     };
     Ok(Value::Bool(found))
+}
+
+/// `format`/`text.format`: `{}`, `{0}` and `{name}` placeholders.
+///
+/// Values are rendered with `Value::to_text`, the same conversion used by
+/// string interpolation, so both paths always produce identical text.
+fn b_format(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 1, usize::MAX, "format")?;
+    let template = text_arg(args, 0, "format")?;
+    let values = &args[1..];
+    let mut out = String::with_capacity(template.len());
+    let mut chars = template.chars().peekable();
+    let mut next = 0usize;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '{' => {
+                if chars.peek() == Some(&'{') {
+                    chars.next();
+                    out.push('{');
+                    continue;
+                }
+                let mut name = String::new();
+                let mut closed = false;
+                for ch in chars.by_ref() {
+                    if ch == '}' {
+                        closed = true;
+                        break;
+                    }
+                    name.push(ch);
+                }
+                if !closed {
+                    return Err(RuntimeError::new(
+                        "format: unterminated `{` placeholder",
+                    ));
+                }
+                let value = if name.is_empty() {
+                    let value = values.get(next).cloned().ok_or_else(|| {
+                        RuntimeError::new(format!(
+                            "format: missing argument {} for `{{}}`",
+                            next + 1
+                        ))
+                    })?;
+                    next += 1;
+                    value
+                } else if name.chars().all(|c| c.is_ascii_digit()) {
+                    let index: usize = name.parse().map_err(|_| {
+                        RuntimeError::new("format: positional placeholder is too large")
+                    })?;
+                    values.get(index).cloned().ok_or_else(|| {
+                        RuntimeError::new(format!(
+                            "format: missing argument {} for `{{{index}}}`",
+                            index + 1
+                        ))
+                    })?
+                } else {
+                    lookup_named(values, &name).ok_or_else(|| {
+                        RuntimeError::new(format!("format: no value for `{{{name}}}`"))
+                    })?
+                };
+                out.push_str(&value.to_text());
+            }
+            '}' => {
+                if chars.peek() == Some(&'}') {
+                    chars.next();
+                    out.push('}');
+                } else {
+                    return Err(RuntimeError::new(
+                        "format: `}` without a matching `{` (use `}}` for a literal)",
+                    ));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    Ok(Value::text(out))
+}
+
+fn lookup_named(values: &[Value], name: &str) -> Option<Value> {
+    for value in values.iter().rev() {
+        if let Value::Map(map) = value {
+            if let Some(found) = map.borrow().get(name) {
+                return Some(found.clone());
+            }
+        }
+    }
+    None
 }

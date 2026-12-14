@@ -68,7 +68,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-01 | — | completado | (commit L-01) | `tests/core.test.sen` | operadores bit a bit |
 | L-02 | — | pendiente | | — | `time.format`/`time.parse` con zona horaria |
 | L-03 | — | pendiente | | — | expresiones regulares |
-| L-04 | — | pendiente | | — | `format`/interpolación consistente |
+| L-04 | — | completado | (commit L-04) | `tests/core.test.sen` | `format` usa la misma conversión que la interpolación |
 | L-05 | — | pendiente | | — | `export`/espacios de nombres por archivo |
 | L-06 | — | completado | (commit L-06) | `tests/core.test.sen` | `f?.(...)` con cortocircuito |
 | L-07 | — | pendiente | | — | enteros grandes |
@@ -134,3 +134,4 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - S-01: `senion.lock` fija el commit de cada dependencia; `sen add --update` re-pincha y `sen install` verifica. Pruebas Rust de pin, referencia movida y pin incorrecto.
 - S-02: releases firmadas con Ed25519 (`SHA256SUMS.ed25519`) y GPG (`SHA256SUMS.asc`); la clave pública va embebida en `sen`, `install.sh` e `install.ps1`. `sen verify-release` comprueba la firma; `sen upgrade` verifica firma y hash de `install.sh`/`install.ps1` antes de ejecutarlo. Pruebas: `tools/test_install.py` (instalación firmada, hash falso, firma falsa, firma ausente) y `tools/test_upgrade.py` (upgrade firmado, firma falsa, instalador manipulado).
 - L-06: `f?.(...)` llama solo si `f` no es `nil`; si lo es, devuelve `nil` sin evaluar los argumentos. Prueba en `tests/core.test.sen`.
+- L-04: `format` (y `text.format`) rellena `{}`, `{0}` y `{nombre}` con `Value::to_text`, exactamente la misma conversión que la interpolación. Prueba en `tests/core.test.sen`.

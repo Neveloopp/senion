@@ -220,6 +220,19 @@ Las comillas dobles también interpolan: {nombre}.
 
 Las cadenas con comillas simples (`'...'` o `'''...'''`) no interpolan. Las comillas dobles (`"..."` o `"""..."""`) sí. Las secuencias de escape habituales están disponibles: `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'`, `\{`, `\}` y `\u{1F600}`.
 
+Para plantillas que se rellenan en tiempo de ejecución usa `format` (o `text.format`), que comparte la conversión de valores con la interpolación: `{}` consume el siguiente argumento, `{0}` usa un índice y `{nombre}` busca la clave en un mapa. Usa comillas simples para que la plantilla no se interpole al compilar:
+
+```senion
+nombre := "Ana"
+ficha := {nombre: "Ana", edad: 28}
+echo(format('Hola, {}', nombre))                    # Hola, Ana
+echo(format('{0} + {1} = {2}', 1, 2, 3))           # 1 + 2 = 3
+echo(format('{nombre} tiene {edad}', ficha))      # Ana tiene 28
+echo(format('llaves {{}} y valor {}', 9))            # llaves {} y valor 9
+```
+
+`{{` y `}}` producen llaves literales. Un marcador sin argumento o una clave ausente es un error, igual que una interpolación con un nombre indefinido.
+
 Funciones de texto muy usadas:
 
 ```senion

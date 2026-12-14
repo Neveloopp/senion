@@ -98,13 +98,14 @@ Se usa el proveedor criptográfico puro de RustCrypto: no hay dependencias de Op
 
 ## Texto
 
-Globales: `split`, `lines`, `words`, `join`, `trim`, `strip`, `trim_start`, `trim_end`, `upper`, `lower`, `capitalize`, `title`, `replace`, `starts_with`, `ends_with`, `contains`, `index_of`, `last_index_of`, `slice`, `chars`, `repeat`, `pad_left`, `pad_right`, `ord`, `chr`.
+Globales: `split`, `lines`, `words`, `join`, `trim`, `strip`, `trim_start`, `trim_end`, `upper`, `lower`, `capitalize`, `title`, `replace`, `starts_with`, `ends_with`, `contains`, `index_of`, `last_index_of`, `slice`, `chars`, `repeat`, `pad_left`, `pad_right`, `ord`, `chr`, `format`.
 
-Espacio `text`: además de los anteriores, `count`, `bytes_len`, `center`, `escape_html`, `unescape_html`, `is_blank`.
+Espacio `text`: además de los anteriores, `count`, `bytes_len`, `center`, `escape_html`, `unescape_html`, `is_blank`, `format`.
 
 | Función | Descripción |
 | --- | --- |
 | `split(texto, separador?)` | Divide por separador; sin separador divide por espacios; separador vacío devuelve caracteres. |
+| `format(plantilla, ...valores)` / `text.format` | Rellena `{}`, `{0}` y `{nombre}` con la misma conversión que la interpolación. |
 | `lines(texto)` | Divide en líneas. |
 | `words(texto)` | Divide por espacios en blanco. |
 | `join(iterable, separador?)` | Une valores convertidos a texto. |
