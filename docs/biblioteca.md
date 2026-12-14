@@ -143,6 +143,31 @@ echo(text.center("x", 5, "-"))     # --x--
 echo(ord("A"), chr(65))            # 65 A
 ```
 
+## Expresiones regulares (`regex`)
+
+El motor es el crate `regex`: búsqueda en tiempo lineal, sin retroceso exponencial. Los patrones usan la sintaxis de Rust; los grupos se escriben `(...)` y los grupos con nombre `(?<nombre>...)`.
+
+| Función | Descripción |
+| --- | --- |
+| `regex.is_match(patrón, texto)` | `true` si el patrón aparece en el texto. |
+| `regex.find(patrón, texto)` | Primera coincidencia `{text, start, end}` (índices en caracteres) o `nil`. |
+| `regex.find_all(patrón, texto)` | Lista con todas las coincidencias, sin solaparse. |
+| `regex.captures(patrón, texto)` | Coincidencia con `groups` (lista, grupo 0 incluido) y `named` (mapa), o `nil`. |
+| `regex.replace(patrón, texto, reemplazo)` | Sustituye todas las coincidencias; `$1`, `${nombre}` y `$$` en el reemplazo. |
+| `regex.replace_first(patrón, texto, reemplazo)` | Solo la primera coincidencia. |
+| `regex.split(patrón, texto)` | Divide el texto por las coincidencias. |
+
+```senion
+m := regex.find("[0-9]+", "pedido 42 listo")
+echo(m.text, m.start)                    # 42 7
+
+c := regex.captures("(?<clave>[a-z]+)=([0-9]+)", "edad=42")
+echo(c.named.clave, c.groups[2])         # edad 42
+echo(regex.replace("[0-9]+", "a1b22", "#"))  # a#b#
+```
+
+Un patrón inválido produce un error en tiempo de ejecución, capturable con `attempt`. Para escapar barras en patrones con comillas dobles usa `\\`, o comillas simples.
+
 ## Listas y colecciones
 
 Globales: `map`, `filter`, `reject`, `each`, `reduce`, `find`, `find_index`, `any`, `all`, `count`, `sum`, `min`, `max`, `sort`, `sort_by`, `reverse`, `take`, `drop`, `take_while`, `drop_while`, `zip`, `enumerate`, `flatten`, `flat_map`, `unique`, `group_by`, `chunk`, `partition`, `first`, `last`, `push`, `pop`, `shift`, `unshift`, `keys`, `values`, `items`, `get`, `set`, `has`, `delete`, `merge`, `pick`, `omit`.

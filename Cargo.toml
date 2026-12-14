@@ -23,6 +23,7 @@ base64 = "=0.22.1"
 ed25519-dalek = "=3.0.0"
 getrandom = "=0.4.4"
 hmac = "=0.13.0"
+regex = "1"
 rustls = { version = "=0.23.35", default-features = false, features = ["std", "tls12", "custom-provider"] }
 rustls-rustcrypto = "=0.1.0-pre.0"
 sha1 = "=0.10.6"

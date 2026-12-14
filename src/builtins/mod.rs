@@ -6,6 +6,7 @@ pub mod core;
 pub mod crypto;
 pub mod data;
 pub mod helpers;
+pub mod patterns;
 pub mod system;
 pub mod text;
 
@@ -21,6 +22,7 @@ pub fn install(vm: &mut Vm) {
         crypto::install(&mut env.vars);
         collections::install(&mut env.vars);
         text::install(&mut env.vars);
+        patterns::install(&mut env.vars);
         data::install(&mut env.vars);
         system::install(&mut env.vars);
         crate::fetch::install(&mut env.vars);
