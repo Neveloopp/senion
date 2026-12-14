@@ -514,7 +514,7 @@ Opciones: `{headers: {}, query: {}, timeout: segundos, proxy: "http://host:puert
 - Se siguen hasta 5 redirecciones; `303` y `302/301` sobre `POST` cambian a `GET`. **Las credenciales** (`authorization`, `cookie`, `proxy-authorization`) **se eliminan al cambiar de origen**.
 - Los nombres y valores de cabecera se validan: un nombre vacío, con espacios, `:` o controles, o un valor con CR/LF, produce un error antes de abrir el socket.
 - `proxy` acepta `http://host:puerto`; `nil` o `""` lo desactivan. Sin esa opción se usan `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (y `NO_PROXY`) del entorno. Para `http` se envía la petición en forma absoluta; para `https` se abre un túnel `CONNECT`. Solo se admiten proxies `http://`.
-- El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`.
+- El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`. A partir de 8 MiB, `body` queda vacío y el contenido completo está solo en `body_bytes` (evita duplicar el pico de memoria).
 
 ```senion
 respuesta := fetch.get("https://api.github.com/zen", {

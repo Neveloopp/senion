@@ -63,8 +63,8 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-05 | Baja | completado | (commit S-05) | `tools/test_http.py` | symlinks en estáticos |
 | S-06 | Baja | completado | | `tools/test_http.py` | temporales de `http.*` |
 | S-07 | Baja | completado | (commit S-07) | `tools/test_fetch.py` | `NO_PROXY=*` |
-| S-08 | Baja | completado | | `tools/test_fetch.py` | plazo cubre el cuerpo |
-| S-09 | Baja | completado | | (medido) | cuerpos grandes sin triple copia |
+| S-08 | Baja | completado | (commit S-08/S-09) | `tools/test_fetch.py` | plazo cubre el cuerpo |
+| S-09 | Baja | completado | (commit S-08/S-09) | (medido) | cuerpos grandes sin doble copia |
 | L-01 | — | pendiente | | — | operadores bit a bit |
 | L-02 | — | pendiente | | — | time.format/zona |
 | L-03 | — | pendiente | | — | regex |
@@ -104,3 +104,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - B-04: el lexer ignora un BOM UTF-8 inicial. Test Rust `ignores_a_leading_utf8_bom`.
 - S-07: `NO_PROXY=*` desactiva el proxy en `fetch`. Prueba en `tools/test_fetch.py` (proxy roto + `NO_PROXY=*`).
 - B-12: límite de recursión de 700 a 2000; error limpio por encima. Prueba en `tests/core.test.sen`.
+- S-08/S-09: el plazo de `fetch` cubre el cuerpo (lectura por bloques con comprobación) y los cuerpos >8 MiB ya no duplican memoria en `body`.

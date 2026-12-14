@@ -26,6 +26,10 @@ const MAX_REDIRECTS: u8 = 5;
 /// Upper bound for a timeout, in seconds, to keep `Duration` construction safe.
 const MAX_TIMEOUT: f64 = 86_400.0;
 
+/// Bodies larger than this are exposed only through `body_bytes`; building the
+/// lossy UTF-8 copy as well would double the peak memory of a large response.
+const BODY_TEXT_LIMIT: usize = 8 * 1024 * 1024;
+
 pub fn install(env: &mut Globals) {
     env.insert(
         "fetch".to_string(),
@@ -418,7 +422,11 @@ impl Response {
                 .iter()
                 .map(|(name, value)| (name.clone(), Value::text(value.clone()))),
         );
-        let text = String::from_utf8_lossy(&self.body).into_owned();
+        let text = if self.body.len() <= BODY_TEXT_LIMIT {
+            String::from_utf8_lossy(&self.body).into_owned()
+        } else {
+            String::new()
+        };
         Value::map_from([
             ("status".to_string(), Value::Int(self.status as i64)),
             (
@@ -797,18 +805,37 @@ fn read_body(
             return Err(format!("response body is too large ({length} bytes)"));
         }
         let mut buffer = vec![0u8; length];
-        reader
-            .read_exact(&mut buffer)
-            .map_err(|error| format!("could not read response body: {error}"))?;
+        let mut filled = 0;
+        while filled < length {
+            if Instant::now() >= deadline {
+                return Err("request deadline exceeded".to_string());
+            }
+            let read = reader
+                .read(&mut buffer[filled..])
+                .map_err(|error| format!("could not read response body: {error}"))?;
+            if read == 0 {
+                return Err("connection closed before the response body completed".to_string());
+            }
+            filled += read;
+        }
         return Ok(buffer);
     }
     let mut buffer = Vec::new();
-    reader
-        .take(MAX_BODY as u64 + 1)
-        .read_to_end(&mut buffer)
-        .map_err(|error| format!("could not read response body: {error}"))?;
-    if buffer.len() > MAX_BODY {
-        return Err("response body is too large".to_string());
+    let mut chunk = [0u8; 8192];
+    loop {
+        if Instant::now() >= deadline {
+            return Err("request deadline exceeded".to_string());
+        }
+        let read = reader
+            .read(&mut chunk)
+            .map_err(|error| format!("could not read response body: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if buffer.len() > MAX_BODY {
+            return Err("response body is too large".to_string());
+        }
     }
     Ok(buffer)
 }
