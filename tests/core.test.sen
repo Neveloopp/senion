@@ -150,6 +150,13 @@ test("attempt captura errores", fn()
     end)
     assert(resultado.ok == false)
     assert(resultado.error == "division by zero")
+    info := resultado.error_info
+    assert(info.kind == "runtime")
+    assert(info.message == "division by zero")
+    assert(info.line > 0)
+    assert(contains(info.file, "core.test.sen"))
+    assert(len(info.trace) >= 1)
+    assert(info.trace[0].function != "")
 
     bien := attempt(fn()
         return 42

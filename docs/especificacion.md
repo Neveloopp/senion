@@ -86,7 +86,7 @@ Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples 
 
 ## Errores
 
-No hay `try/catch`. `attempt(fn() ... end)` devuelve `{ok, value}` o `{ok: false, error}`; el error es un texto con función, posición y traza. `assert(condición)` lanza un error si la condición es falsa.
+No hay `try/catch`. `attempt(fn() ... end)` devuelve `{ok, value}` o `{ok: false, error, error_info}`. `error` es el texto del mensaje; `error_info` es el error estructurado `{kind, message, file, line, trace}`, con la traza de marcos internos a externos. `assert(condición)` lanza un error si la condición es falsa.
 
 ## Determinismo
 

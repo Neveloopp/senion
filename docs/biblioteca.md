@@ -50,6 +50,8 @@ resultado := attempt(fn()
 end)
 echo(resultado.ok)           # false
 echo(resultado.error)        # division by zero
+echo(resultado.error_info.message)  # division by zero
+echo(resultado.error_info.line)     # línea del fallo
 ```
 
 ## Bytes

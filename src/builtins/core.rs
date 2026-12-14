@@ -264,10 +264,44 @@ fn b_attempt(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         }
         Err(error) => {
             map.insert("ok".into(), Value::Bool(false));
-            map.insert("error".into(), Value::text(error.message));
+            map.insert("error".into(), Value::text(error.message.clone()));
+            map.insert("error_info".into(), error_value(vm, &error));
         }
     }
     Ok(Value::map(map))
+}
+
+/// Structured form of a runtime error for `attempt` and `error_info`.
+fn error_value(vm: &Vm, error: &RuntimeError) -> Value {
+    let mut info = BTreeMap::new();
+    info.insert("kind".into(), Value::text("runtime"));
+    info.insert("message".into(), Value::text(error.message.clone()));
+    if let Some(pos) = error.pos {
+        info.insert(
+            "file".into(),
+            Value::text(
+                vm.sources
+                    .file(pos)
+                    .map(|file| file.name.clone())
+                    .unwrap_or_default(),
+            ),
+        );
+        info.insert("line".into(), Value::Int(pos.line as i64));
+    }
+    let mut trace = Vec::with_capacity(error.frames.len());
+    for frame in &error.frames {
+        let mut entry = BTreeMap::new();
+        entry.insert("function".into(), Value::text(frame.function.clone()));
+        if let Some(pos) = frame.pos {
+            if let Some(file) = vm.sources.file(pos) {
+                entry.insert("file".into(), Value::text(file.name.clone()));
+            }
+            entry.insert("line".into(), Value::Int(pos.line as i64));
+        }
+        trace.push(Value::map(entry));
+    }
+    info.insert("trace".into(), Value::list(trace));
+    Value::map(info)
 }
 
 fn b_input(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {

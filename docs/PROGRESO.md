@@ -72,7 +72,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-05 | — | pendiente | | — | `export`/espacios de nombres por archivo |
 | L-06 | — | completado | (commit L-06) | `tests/core.test.sen` | `f?.(...)` con cortocircuito |
 | L-07 | — | pendiente | | — | enteros grandes |
-| L-08 | — | pendiente | | — | errores estructurados |
+| L-08 | — | completado | (commit L-08) | `tests/core.test.sen` | `attempt` devuelve `error_info` estructurado |
 | L-09 | — | justificado | | `docs/arquitectura.md` | sin concurrencia (decisión de diseño) |
 | L-10 | — | pendiente | | — | estáticos componibles (requiere estado en `Native`) |
 | L-11 | — | pendiente | | — | keep-alive/servidor TLS |
@@ -135,3 +135,4 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - S-02: releases firmadas con Ed25519 (`SHA256SUMS.ed25519`) y GPG (`SHA256SUMS.asc`); la clave pública va embebida en `sen`, `install.sh` e `install.ps1`. `sen verify-release` comprueba la firma; `sen upgrade` verifica firma y hash de `install.sh`/`install.ps1` antes de ejecutarlo. Pruebas: `tools/test_install.py` (instalación firmada, hash falso, firma falsa, firma ausente) y `tools/test_upgrade.py` (upgrade firmado, firma falsa, instalador manipulado).
 - L-06: `f?.(...)` llama solo si `f` no es `nil`; si lo es, devuelve `nil` sin evaluar los argumentos. Prueba en `tests/core.test.sen`.
 - L-04: `format` (y `text.format`) rellena `{}`, `{0}` y `{nombre}` con `Value::to_text`, exactamente la misma conversión que la interpolación. Prueba en `tests/core.test.sen`.
+- L-08: `attempt` añade `error_info` con `kind`, `message`, `file`, `line` y `trace` estructurados, sin romper `error` textual. También se corrigió `return a op b`, que devolvía el error sin posición ni traza. Prueba en `tests/core.test.sen`.

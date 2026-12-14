@@ -723,7 +723,8 @@ impl Vm {
                 Op::ReturnBinary(op) => {
                     let right = pop!();
                     let left = pop!();
-                    return self.binary_value(*op, left, right);
+                    let value = vtry!(self.binary_value(*op, left, right));
+                    return Ok(value);
                 }
                 Op::Return => {
                     return Ok(stack.pop().unwrap_or(Value::Nil));

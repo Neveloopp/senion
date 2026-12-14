@@ -606,7 +606,22 @@ end
 `attempt` devuelve siempre un mapa:
 
 - éxito: `{ok: true, value: ...}`
-- error: `{ok: false, error: "mensaje"}`
+- error: `{ok: false, error: "mensaje", error_info: {...}}`
+
+`error` conserva el texto listo para mostrar. `error_info` es el error
+estructurado: `{kind, message, file, line, trace}`, donde `trace` es una lista
+de marcos `{function, file, line}` desde el más interno al más externo. Así se
+puede reaccionar al tipo de fallo sin analizar el texto:
+
+```senion
+resultado := attempt(fn()
+    return 1 / 0
+end)
+when not resultado.ok then
+    echo(resultado.error_info.message)
+    echo(resultado.error_info.trace[0].function)
+end
+```
 
 `assert(condición, mensaje?)` lanza un error si la condición es falsa. `panic(mensaje)` lanza un error explícito. Un error no capturado termina el programa con código 1 y un diagnóstico con traza.
 
