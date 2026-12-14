@@ -53,6 +53,17 @@ pub enum TokenKind {
     Ellipsis,
     Arrow,
     Pipe,
+    PipeOr,
+    PipeEq,
+    Ampersand,
+    AmpEq,
+    Caret,
+    CaretEq,
+    Tilde,
+    ShiftLeft,
+    ShiftLeftEq,
+    ShiftRight,
+    ShiftRightEq,
     Coalesce,
     Semi,
     Assign,
@@ -132,6 +143,17 @@ impl TokenKind {
             TokenKind::Ellipsis => "`...`".into(),
             TokenKind::Arrow => "`->`".into(),
             TokenKind::Pipe => "`|>`".into(),
+            TokenKind::PipeOr => "`|`".into(),
+            TokenKind::PipeEq => "`|=`".into(),
+            TokenKind::Ampersand => "`&`".into(),
+            TokenKind::AmpEq => "`&=`".into(),
+            TokenKind::Caret => "`^`".into(),
+            TokenKind::CaretEq => "`^=`".into(),
+            TokenKind::Tilde => "`~`".into(),
+            TokenKind::ShiftLeft => "`<<`".into(),
+            TokenKind::ShiftLeftEq => "`<<=`".into(),
+            TokenKind::ShiftRight => "`>>`".into(),
+            TokenKind::ShiftRightEq => "`>>=`".into(),
             TokenKind::Coalesce => "`??`".into(),
             TokenKind::Semi => "`;`".into(),
             TokenKind::Assign => "`=`".into(),
@@ -423,7 +445,15 @@ impl Lexer {
                         }
                     }
                     '<' => {
-                        if self.peek() == Some('=') {
+                        if self.peek() == Some('<') {
+                            self.bump();
+                            if self.peek() == Some('=') {
+                                self.bump();
+                                TokenKind::ShiftLeftEq
+                            } else {
+                                TokenKind::ShiftLeft
+                            }
+                        } else if self.peek() == Some('=') {
                             self.bump();
                             TokenKind::Le
                         } else {
@@ -431,7 +461,15 @@ impl Lexer {
                         }
                     }
                     '>' => {
-                        if self.peek() == Some('=') {
+                        if self.peek() == Some('>') {
+                            self.bump();
+                            if self.peek() == Some('=') {
+                                self.bump();
+                                TokenKind::ShiftRightEq
+                            } else {
+                                TokenKind::ShiftRight
+                            }
+                        } else if self.peek() == Some('=') {
                             self.bump();
                             TokenKind::Ge
                         } else {
@@ -442,11 +480,30 @@ impl Lexer {
                         if self.peek() == Some('>') {
                             self.bump();
                             TokenKind::Pipe
+                        } else if self.peek() == Some('=') {
+                            self.bump();
+                            TokenKind::PipeEq
                         } else {
-                            return Err(Diagnostic::error("unexpected `|`", start)
-                                .with_hint("the pipe operator is written `|>`"));
+                            TokenKind::PipeOr
                         }
                     }
+                    '&' => {
+                        if self.peek() == Some('=') {
+                            self.bump();
+                            TokenKind::AmpEq
+                        } else {
+                            TokenKind::Ampersand
+                        }
+                    }
+                    '^' => {
+                        if self.peek() == Some('=') {
+                            self.bump();
+                            TokenKind::CaretEq
+                        } else {
+                            TokenKind::Caret
+                        }
+                    }
+                    '~' => TokenKind::Tilde,
                     '?' => {
                         if self.peek() == Some('?') {
                             self.bump();

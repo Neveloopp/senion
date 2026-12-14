@@ -575,6 +575,7 @@ impl Compiler {
                     Op::Unary(match op {
                         UnOp::Neg => UnCode::Neg,
                         UnOp::Not => UnCode::Not,
+                        UnOp::BitNot => UnCode::BitNot,
                     }),
                     expr.pos,
                 );
@@ -811,6 +812,11 @@ fn bin_code(op: AssignOp, pos: Pos) -> PResult<BinCode> {
         AssignOp::FloorDiv => BinCode::FloorDiv,
         AssignOp::Mod => BinCode::Mod,
         AssignOp::Pow => BinCode::Pow,
+        AssignOp::BitOr => BinCode::BitOr,
+        AssignOp::BitXor => BinCode::BitXor,
+        AssignOp::BitAnd => BinCode::BitAnd,
+        AssignOp::ShiftLeft => BinCode::ShiftLeft,
+        AssignOp::ShiftRight => BinCode::ShiftRight,
         AssignOp::Set => {
             return Err(Diagnostic::error(
                 "internal compiler error: compound assignment expected",

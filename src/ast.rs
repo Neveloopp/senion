@@ -182,6 +182,11 @@ pub enum BinOp {
     FloorDiv,
     Mod,
     Pow,
+    BitOr,
+    BitXor,
+    BitAnd,
+    ShiftLeft,
+    ShiftRight,
     Eq,
     Ne,
     Lt,
@@ -200,6 +205,7 @@ pub enum BinOp {
 pub enum UnOp {
     Neg,
     Not,
+    BitNot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,4 +218,9 @@ pub enum AssignOp {
     FloorDiv,
     Mod,
     Pow,
+    BitOr,
+    BitXor,
+    BitAnd,
+    ShiftLeft,
+    ShiftRight,
 }

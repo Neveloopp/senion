@@ -227,3 +227,37 @@ test("recursión profunda con error limpio", fn()
     end)
     assert(demasiado.ok == false)
 end)
+
+test("operadores bit a bit", fn()
+    assert((5 | 2) == 7)
+    assert((5 & 3) == 1)
+    assert((5 ^ 1) == 4)
+    assert(~0 == -1)
+    assert(~5 == -6)
+    assert((1 << 4) == 16)
+    assert((256 >> 4) == 16)
+    assert((-8 >> 1) == -4)
+
+    # Precedencia: `&` < `<<` < `+` y `|` más flojo que `&`.
+    assert((1 | 2 & 3) == 3)
+    assert((1 + 2 << 3) == 24)
+
+    x := 6
+    x <<= 1
+    assert(x == 12)
+    x |= 1
+    assert(x == 13)
+    x ^= 4
+    assert(x == 9)
+    x &= 8
+    assert(x == 8)
+
+    malo := attempt(fn()
+        return 1 << 64
+    end)
+    assert(malo.ok == false)
+    noInt := attempt(fn()
+        return 0.5 & 1
+    end)
+    assert(noInt.ok == false)
+end)

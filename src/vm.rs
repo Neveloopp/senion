@@ -1186,6 +1186,21 @@ impl Vm {
                 BinCode::Le => return Ok(Value::Bool(a <= b)),
                 BinCode::Gt => return Ok(Value::Bool(a > b)),
                 BinCode::Ge => return Ok(Value::Bool(a >= b)),
+                BinCode::BitOr => return Ok(Value::Int(a | b)),
+                BinCode::BitXor => return Ok(Value::Int(a ^ b)),
+                BinCode::BitAnd => return Ok(Value::Int(a & b)),
+                BinCode::ShiftLeft => {
+                    if !(0..64).contains(b) {
+                        return Err(RuntimeError::new("shift amount must be between 0 and 63"));
+                    }
+                    return Ok(Value::Int(a << b));
+                }
+                BinCode::ShiftRight => {
+                    if !(0..64).contains(b) {
+                        return Err(RuntimeError::new("shift amount must be between 0 and 63"));
+                    }
+                    return Ok(Value::Int(a >> b));
+                }
                 _ => {}
             }
         }
@@ -1215,6 +1230,13 @@ impl Vm {
             BinCode::Le => compare_test(left, right, |o| o != Ordering::Greater),
             BinCode::Gt => compare_test(left, right, |o| o == Ordering::Greater),
             BinCode::Ge => compare_test(left, right, |o| o != Ordering::Less),
+            BinCode::BitOr
+            | BinCode::BitXor
+            | BinCode::BitAnd
+            | BinCode::ShiftLeft
+            | BinCode::ShiftRight => Err(RuntimeError::new(
+                "bitwise and shift operators require integer operands",
+            )),
             BinCode::In => contains_value(right, left),
             BinCode::Range => make_range(left, right, false),
             BinCode::RangeInclusive => make_range(left, right, true),
@@ -1625,6 +1647,13 @@ fn unary_value(op: UnCode, value: Value) -> VResult<Value> {
             ))),
         },
         UnCode::Not => Ok(Value::Bool(!value.truthy())),
+        UnCode::BitNot => match value {
+            Value::Int(n) => Ok(Value::Int(!n)),
+            other => Err(RuntimeError::new(format!(
+                "cannot apply `~` to {}",
+                other.type_name()
+            ))),
+        },
     }
 }
 

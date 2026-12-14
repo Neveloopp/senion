@@ -65,7 +65,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-07 | Baja | completado | (commit S-07) | `tools/test_fetch.py` | `NO_PROXY=*` |
 | S-08 | Baja | completado | (commit S-08/S-09) | `tools/test_fetch.py` | plazo cubre el cuerpo |
 | S-09 | Baja | completado | (commit S-08/S-09) | (medido) | cuerpos grandes sin doble copia |
-| L-01 | — | pendiente | | — | operadores bit a bit |
+| L-01 | — | completado | (commit L-01) | `tests/core.test.sen` | operadores bit a bit |
 | L-02 | — | pendiente | | — | time.format/zona |
 | L-03 | — | pendiente | | — | regex |
 | L-04 | — | pendiente | | — | format/interpolación |
@@ -108,3 +108,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - D-01/D-02/D-04: `docs/PROGRESO.md` pasa a ser la lista viva de abiertos; el CHANGELOG ya no oculta B-01 y `tools/test_gc.py` cubre los cierres dentro de nativas. D-03: todos los commits a partir de B-01 usan `git commit -F` con saltos reales.
 - P-02/P-03: raíces completas del colector (todos los marcos activos) + umbral 4096. 200k cierres ~0,54 s (antes ~1,8 s), 200k contextos ~0,7 s (antes ~2,1 s); bucle en función 2,4× Python. Perfil y gate en `tools/bench.py`.
 - S-06: los temporales de `http.*` van en un directorio 0700 que se borra al terminar. Test Rust `http_temp_dir_is_private`.
+- L-01: operadores bit a bit `| ^ & << >> ~` y sus asignaciones compuestas, con precedencia de Python. Prueba en `tests/core.test.sen`.

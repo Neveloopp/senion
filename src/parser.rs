@@ -264,6 +264,11 @@ impl Parser {
                     | TokenKind::SlashSlashEq
                     | TokenKind::PercentEq
                     | TokenKind::StarStarEq
+                    | TokenKind::PipeEq
+                    | TokenKind::CaretEq
+                    | TokenKind::AmpEq
+                    | TokenKind::ShiftLeftEq
+                    | TokenKind::ShiftRightEq
             )
         }) {
             let op_tok = self.bump();
@@ -290,6 +295,11 @@ impl Parser {
                         TokenKind::SlashSlashEq => AssignOp::FloorDiv,
                         TokenKind::PercentEq => AssignOp::Mod,
                         TokenKind::StarStarEq => AssignOp::Pow,
+                        TokenKind::PipeEq => AssignOp::BitOr,
+                        TokenKind::CaretEq => AssignOp::BitXor,
+                        TokenKind::AmpEq => AssignOp::BitAnd,
+                        TokenKind::ShiftLeftEq => AssignOp::ShiftLeft,
+                        TokenKind::ShiftRightEq => AssignOp::ShiftRight,
                         _ => unreachable!(),
                     };
                     if !matches!(
@@ -826,7 +836,7 @@ impl Parser {
     }
 
     fn range_expr(&mut self) -> PResult<Expr> {
-        let lhs = self.add_expr()?;
+        let lhs = self.bit_or_expr()?;
         let inclusive = match self.kind() {
             TokenKind::DotDot => Some(false),
             TokenKind::DotDotEq => Some(true),
@@ -835,7 +845,7 @@ impl Parser {
         if let Some(inclusive) = inclusive {
             self.bump();
             self.skip_newlines();
-            let rhs = self.add_expr()?;
+            let rhs = self.bit_or_expr()?;
             let pos = lhs.pos;
             return Ok(Expr::new(
                 ExprKind::Binary {
@@ -849,6 +859,86 @@ impl Parser {
                 },
                 pos,
             ));
+        }
+        Ok(lhs)
+    }
+
+    /// Bitwise OR/XOR/AND and shifts, with the usual precedence
+    /// (`|` < `^` < `&` < `<<`/`>>` < additive).
+    fn bit_or_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.bit_xor_expr()?;
+        while self.eat(|k| matches!(k, TokenKind::PipeOr)) {
+            self.skip_newlines();
+            let rhs = self.bit_xor_expr()?;
+            let pos = lhs.pos;
+            lhs = Expr::new(
+                ExprKind::Binary {
+                    op: BinOp::BitOr,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                pos,
+            );
+        }
+        Ok(lhs)
+    }
+
+    fn bit_xor_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.bit_and_expr()?;
+        while self.eat(|k| matches!(k, TokenKind::Caret)) {
+            self.skip_newlines();
+            let rhs = self.bit_and_expr()?;
+            let pos = lhs.pos;
+            lhs = Expr::new(
+                ExprKind::Binary {
+                    op: BinOp::BitXor,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                pos,
+            );
+        }
+        Ok(lhs)
+    }
+
+    fn bit_and_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.shift_expr()?;
+        while self.eat(|k| matches!(k, TokenKind::Ampersand)) {
+            self.skip_newlines();
+            let rhs = self.shift_expr()?;
+            let pos = lhs.pos;
+            lhs = Expr::new(
+                ExprKind::Binary {
+                    op: BinOp::BitAnd,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                pos,
+            );
+        }
+        Ok(lhs)
+    }
+
+    fn shift_expr(&mut self) -> PResult<Expr> {
+        let mut lhs = self.add_expr()?;
+        loop {
+            let op = match self.kind() {
+                TokenKind::ShiftLeft => BinOp::ShiftLeft,
+                TokenKind::ShiftRight => BinOp::ShiftRight,
+                _ => break,
+            };
+            self.bump();
+            self.skip_newlines();
+            let rhs = self.add_expr()?;
+            let pos = lhs.pos;
+            lhs = Expr::new(
+                ExprKind::Binary {
+                    op,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+                pos,
+            );
         }
         Ok(lhs)
     }
@@ -913,6 +1003,18 @@ impl Parser {
             return Ok(Expr::new(
                 ExprKind::Unary {
                     op: UnOp::Neg,
+                    expr: Box::new(inner),
+                },
+                pos,
+            ));
+        }
+        if self.eat(|k| matches!(k, TokenKind::Tilde)) {
+            let pos = self.pos();
+            self.skip_newlines();
+            let inner = self.unary()?;
+            return Ok(Expr::new(
+                ExprKind::Unary {
+                    op: UnOp::BitNot,
                     expr: Box::new(inner),
                 },
                 pos,

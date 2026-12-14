@@ -57,6 +57,11 @@ pub enum BinCode {
     FloorDiv,
     Mod,
     Pow,
+    BitOr,
+    BitXor,
+    BitAnd,
+    ShiftLeft,
+    ShiftRight,
     Eq,
     Ne,
     Lt,
@@ -72,6 +77,7 @@ pub enum BinCode {
 pub enum UnCode {
     Neg,
     Not,
+    BitNot,
 }
 
 impl BinCode {
@@ -84,6 +90,11 @@ impl BinCode {
             BinOp::FloorDiv => BinCode::FloorDiv,
             BinOp::Mod => BinCode::Mod,
             BinOp::Pow => BinCode::Pow,
+            BinOp::BitOr => BinCode::BitOr,
+            BinOp::BitXor => BinCode::BitXor,
+            BinOp::BitAnd => BinCode::BitAnd,
+            BinOp::ShiftLeft => BinCode::ShiftLeft,
+            BinOp::ShiftRight => BinCode::ShiftRight,
             BinOp::Eq => BinCode::Eq,
             BinOp::Ne => BinCode::Ne,
             BinOp::Lt => BinCode::Lt,
