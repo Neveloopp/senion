@@ -606,7 +606,7 @@ ws.close(id, 1000)
 
 | Función | Descripción |
 | --- | --- |
-| `web.serve(puerto, handler, opciones?)` | Servidor HTTP. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). |
+| `web.serve(puerto, handler, opciones?)` | Servidor HTTP con keep-alive. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128), `max_body` (16 MB), `keep_alive` (`true`) y `tls: {cert, key}` para HTTPS. |
 | `web.serve_static(puerto, raíz, opciones?)` | Sirve archivos estáticos con `index.html`. |
 | `web.static(raíz)` | Devuelve un handler de archivos estáticos con la raíz capturada; se puede llamar desde otro handler. |
 | `web.text(cuerpo, estado?, content_type?)` | Respuesta de texto. |
@@ -664,6 +664,12 @@ web.serve(8080, fn(req)
 end, {host: "127.0.0.1", log: true})
 ```
 
+Con HTTP/1.1 la conexión queda abierta tras cada respuesta y admite más peticiones (también en pipeline); el cliente la cierra con `Connection: close`, y HTTP/1.0 solo la mantiene si pide `keep-alive`. La opción `keep_alive: false` la cierra siempre. Para HTTPS, pasa las rutas de un certificado y su clave privada en PEM:
+
+```senion no-check
+web.serve(8443, handler, {tls: {cert: "cert.pem", key: "key.pem"}})
+```
+
 `web.static(raíz)` permite componer estáticos con rutas propias en el mismo servidor, sin estado global: el handler guarda su raíz y devuelve 404 si el archivo no existe, de modo que sirve como último eslabón de una cadena de rutas.
 
 ```senion
@@ -676,7 +682,7 @@ web.serve(8080, fn(req)
 end)
 ```
 
-`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). Las conexiones se leen en hilos de trabajo, pero los handlers se ejecutan de uno en uno en la VM. `web.serve_static` conserva los bytes originales de los archivos, incluidas imágenes y otros binarios. No hay HTTPS ni WebSockets; para producción usa un proxy inverso.
+`web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). Las conexiones se leen y escriben en hilos de trabajo (TLS incluido), pero los handlers se ejecutan de uno en uno en la VM. `web.serve_static` conserva los bytes originales de los archivos, incluidas imágenes y otros binarios. El servidor es HTTP/1.1, sin HTTP/2 ni WebSockets; para producción conviene un proxy inverso.
 
 ## URLs
 
@@ -698,7 +704,7 @@ echo(url.parse_query("a=1&b=hola+mundo"))
 - Los enteros son de 64 bits; las operaciones comprueban desbordamiento.
 - Los floats son de 64 bits; `int()` rechaza NaN e infinito.
 - La profundidad máxima de llamadas es aproximadamente 700.
-- El servidor HTTP no soporta TLS, HTTP/2 ni WebSockets; las respuestas se materializan antes de escribirse, sin streaming chunked.
+- El servidor es HTTP/1.1 con keep-alive y TLS opcional; no soporta HTTP/2 ni WebSockets de servidor. Las respuestas se materializan antes de escribirse, sin streaming chunked.
 - `http.*` y `sen add` dependen de programas externos (`curl`, `git`); `fetch` y `ws` son nativos y no necesitan ninguno.
 - `fetch` no negocia compresión (`Accept-Encoding`); si el servidor comprime igualmente, el cuerpo llega tal cual.
 - `ws.recv` es bloqueante y devuelve `nil` al vencer el `timeout` de la conexión.

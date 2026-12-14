@@ -206,7 +206,7 @@ Senion no impone un framework. La biblioteca estándar cubre lo necesario:
 - **Criptografía:** hashes, HMAC, base64 y aleatoriedad con `crypto.*`.
 - **Integraciones:** ejecuta `git`, `curl` o cualquier proceso con `proc.run` / `proc.shell`.
 
-El servidor HTTP acepta conexiones y lee peticiones en hilos de trabajo, pero ejecuta el handler de una en una en la VM. Así una conexión lenta no bloquea al resto, sin introducir concurrencia dentro del lenguaje. Para producción, colócalo detrás de un proxy inverso con HTTPS. Como cliente, en cambio, `fetch` y `ws` negocian TLS por sí solos, sin `curl`. Ver [`docs/despliegue.md`](docs/despliegue.md).
+El servidor HTTP acepta conexiones, lee y escribe en hilos de trabajo, pero ejecuta el handler de una en una en la VM. Así una conexión lenta no bloquea al resto, sin introducir concurrencia dentro del lenguaje. Soporta keep-alive y TLS con `tls: {cert, key}`; para producción, colócalo detrás de un proxy inverso. Como cliente, en cambio, `fetch` y `ws` negocian TLS por sí solos, sin `curl`. Ver [`docs/despliegue.md`](docs/despliegue.md).
 
 ## Documentación
 

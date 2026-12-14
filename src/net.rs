@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -18,6 +18,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use crate::diag::{RuntimeError, VResult};
+use crate::tls::ReadWrite;
 use crate::value::Map;
 use crate::value::{quote_text, Value};
 use crate::vm::Vm;
@@ -887,6 +888,57 @@ struct HttpRequest {
     body: Vec<u8>,
     form: Vec<(String, String)>,
     files: Vec<MultipartFile>,
+    keep_alive: bool,
+}
+
+/// One parsed request plus the channel the worker waits on for its response.
+/// The VM only runs handlers; workers own sockets, TLS and writes, so a slow
+/// client cannot block the interpreter and a connection can serve many requests.
+struct WorkItem {
+    request: HttpRequest,
+    head_only: bool,
+    close: bool,
+    respond: mpsc::Sender<PreparedResponse>,
+}
+
+/// A response already serialized by the VM thread. Only bytes cross thread
+/// boundaries; `Value` itself is `Rc`-based and stays on the VM thread.
+struct PreparedResponse {
+    status: i64,
+    bytes: Vec<u8>,
+}
+
+fn server_tls_config(opts: &Map) -> VResult<Option<Arc<rustls::ServerConfig>>> {
+    let Some(Value::Map(tls)) = opts.get("tls") else {
+        return Ok(None);
+    };
+    let tls = tls.borrow();
+    let cert = tls
+        .get("cert")
+        .and_then(Value::as_text)
+        .ok_or_else(|| RuntimeError::new("web.serve: tls.cert is required"))?;
+    let key = tls
+        .get("key")
+        .and_then(Value::as_text)
+        .ok_or_else(|| RuntimeError::new("web.serve: tls.key is required"))?;
+    let cert_bytes = std::fs::read(cert)
+        .map_err(|e| RuntimeError::new(format!("web.serve: could not read tls.cert: {e}")))?;
+    let key_bytes = std::fs::read(key)
+        .map_err(|e| RuntimeError::new(format!("web.serve: could not read tls.key: {e}")))?;
+    let certs = rustls_pemfile::certs(&mut &cert_bytes[..])
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| RuntimeError::new(format!("web.serve: invalid tls.cert: {e}")))?;
+    let key = rustls_pemfile::private_key(&mut &key_bytes[..])
+        .map_err(|e| RuntimeError::new(format!("web.serve: invalid tls.key: {e}")))?
+        .ok_or_else(|| RuntimeError::new("web.serve: tls.key has no private key"))?;
+    let provider = Arc::new(rustls_rustcrypto::provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| RuntimeError::new(format!("web.serve: TLS versions: {e}")))?
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .map_err(|e| RuntimeError::new(format!("web.serve: invalid certificate/key: {e}")))?;
+    Ok(Some(Arc::new(config)))
 }
 
 fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -925,16 +977,22 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         .and_then(Value::as_int)
         .unwrap_or(16 * 1024 * 1024)
         .clamp(0, 512 * 1024 * 1024) as usize;
+    let keep_alive = opts
+        .get("keep_alive")
+        .map(Value::truthy)
+        .unwrap_or(true);
+    let tls = server_tls_config(&opts)?;
     let address = format!("{host}:{port}");
     let listener = TcpListener::bind(&address)
         .map_err(|e| RuntimeError::new(format!("web.serve: could not bind {address}: {e}")))?;
     if log {
-        eprintln!("senion: listening on http://{address}");
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        eprintln!("senion: listening on {scheme}://{address}");
     }
 
     // Connections are read in worker threads so an idle or slow client cannot
     // block the VM loop. Only the handler runs on the VM thread.
-    let (sender, receiver) = mpsc::channel::<(TcpStream, HttpRequest)>();
+    let (sender, receiver) = mpsc::channel::<WorkItem>();
     let counter = Arc::new(AtomicUsize::new(0));
     let accept_counter = counter.clone();
     std::thread::Builder::new()
@@ -948,11 +1006,19 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
                 Duration::from_secs(read_timeout),
                 max_body,
                 log,
+                keep_alive,
+                tls,
             )
         })
         .map_err(|e| RuntimeError::new(format!("web.serve: could not start acceptor: {e}")))?;
 
-    for (mut stream, request) in receiver {
+    for WorkItem {
+        request,
+        head_only,
+        close,
+        respond,
+    } in receiver
+    {
         let mut request_map = BTreeMap::new();
         request_map.insert("method".into(), Value::text(request.method.clone()));
         request_map.insert("path".into(), Value::text(request.path.clone()));
@@ -1020,19 +1086,15 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
                 server_error_response()
             }
         };
-        let head_request = request.method.eq_ignore_ascii_case("HEAD");
-        match catch_unwind(AssertUnwindSafe(|| {
-            write_response(&mut stream, response, head_request, log, &request)
+        // The worker owns the socket: serialize the response here and send
+        // only bytes back, so no `Rc` value crosses the thread boundary.
+        let prepared = match catch_unwind(AssertUnwindSafe(|| {
+            prepare_response(response, head_only, close)
         })) {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                if log {
-                    eprintln!("senion: response error: {error}");
-                }
-            }
-            Err(_) => eprintln!("senion: response writer panicked"),
-        }
-        counter.fetch_sub(1, Ordering::Relaxed);
+            Ok(prepared) => prepared,
+            Err(_) => prepare_response(server_error_response(), head_only, true),
+        };
+        let _ = respond.send(prepared);
     }
     Ok(Value::Nil)
 }
@@ -1050,12 +1112,14 @@ fn server_error_response() -> Value {
 
 fn accept_connections(
     listener: TcpListener,
-    sender: mpsc::Sender<(TcpStream, HttpRequest)>,
+    sender: mpsc::Sender<WorkItem>,
     counter: Arc<AtomicUsize>,
     max_connections: usize,
     read_timeout: Duration,
     max_body: usize,
     log: bool,
+    keep_alive: bool,
+    tls: Option<Arc<rustls::ServerConfig>>,
 ) {
     for incoming in listener.incoming() {
         let mut stream = match incoming {
@@ -1079,12 +1143,35 @@ fn accept_connections(
             continue;
         }
         counter.fetch_add(1, Ordering::Relaxed);
+        let _ = stream.set_read_timeout(Some(read_timeout));
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+        let stream: Box<dyn ReadWrite> = match &tls {
+            Some(config) => match rustls::ServerConnection::new(config.clone()) {
+                Ok(connection) => Box::new(rustls::StreamOwned::new(connection, stream)),
+                Err(error) => {
+                    if log {
+                        eprintln!("senion: TLS setup error: {error}");
+                    }
+                    counter.fetch_sub(1, Ordering::Relaxed);
+                    continue;
+                }
+            },
+            None => Box::new(stream),
+        };
         let sender = sender.clone();
         let worker_counter = counter.clone();
         let spawned = std::thread::Builder::new()
             .name("senion-http".into())
             .spawn(move || {
-                serve_connection(stream, sender, worker_counter, read_timeout, max_body)
+                serve_connection(
+                    stream,
+                    sender,
+                    worker_counter,
+                    read_timeout,
+                    max_body,
+                    log,
+                    keep_alive,
+                )
             });
         if spawned.is_err() {
             counter.fetch_sub(1, Ordering::Relaxed);
@@ -1093,34 +1180,78 @@ fn accept_connections(
 }
 
 fn serve_connection(
-    mut stream: TcpStream,
-    sender: mpsc::Sender<(TcpStream, HttpRequest)>,
+    mut stream: Box<dyn ReadWrite>,
+    sender: mpsc::Sender<WorkItem>,
     counter: Arc<AtomicUsize>,
     read_timeout: Duration,
     max_body: usize,
+    log: bool,
+    allow_keep_alive: bool,
 ) {
-    let _ = stream.set_read_timeout(Some(read_timeout));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-    match read_request(&mut stream, read_timeout, max_body) {
-        Ok(Some(request)) => {
-            if sender.send((stream, request)).is_err() {
-                counter.fetch_sub(1, Ordering::Relaxed);
+    // Bytes already read from the socket but not consumed by the previous
+    // request; essential for pipelined keep-alive requests.
+    let mut buffer = Vec::new();
+    loop {
+        match read_request(&mut stream, &mut buffer, read_timeout, max_body) {
+            Ok(Some(request)) => {
+                let head_only = request.method.eq_ignore_ascii_case("HEAD");
+                let close = !(allow_keep_alive && request.keep_alive);
+                let method = request.method.clone();
+                let path = request.path.clone();
+                let (respond, response_rx) = mpsc::channel();
+                if sender
+                    .send(WorkItem {
+                        request,
+                        head_only,
+                        close,
+                        respond,
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                let Ok(prepared) = response_rx.recv() else {
+                    break;
+                };
+                let written = catch_unwind(AssertUnwindSafe(|| -> std::io::Result<()> {
+                    stream.write_all(&prepared.bytes)?;
+                    stream.flush()
+                }));
+                match written {
+                    Ok(Ok(())) => {
+                        if log {
+                            eprintln!("{method} {path} -> {}", prepared.status);
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        if log {
+                            eprintln!("senion: response error: {error}");
+                        }
+                        break;
+                    }
+                    Err(_) => {
+                        eprintln!("senion: response writer panicked");
+                        break;
+                    }
+                }
+                if close {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(error) => {
+                let _ = write_simple_response(
+                    &mut stream,
+                    400,
+                    "text/plain; charset=utf-8",
+                    &format!("bad request: {error}"),
+                    &[],
+                );
+                break;
             }
         }
-        Ok(None) => {
-            counter.fetch_sub(1, Ordering::Relaxed);
-        }
-        Err(error) => {
-            let _ = write_simple_response(
-                &mut stream,
-                400,
-                "text/plain; charset=utf-8",
-                &format!("bad request: {error}"),
-                &[],
-            );
-            counter.fetch_sub(1, Ordering::Relaxed);
-        }
     }
+    counter.fetch_sub(1, Ordering::Relaxed);
 }
 
 fn web_serve_static(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -1205,19 +1336,24 @@ fn static_handler(vm: &mut Vm, args: &[Value], state: &Value) -> VResult<Value> 
     }
 }
 
-fn read_request(
-    stream: &mut std::net::TcpStream,
+fn read_request<S: Read>(
+    stream: &mut S,
+    buffer: &mut Vec<u8>,
     read_timeout: Duration,
     max_body: usize,
 ) -> Result<Option<HttpRequest>, String> {
     let started = Instant::now();
-    let mut buffer = Vec::new();
-    let mut chunk = [0u8; 4096];
+    let deadline = started + read_timeout;
     let header_end;
     loop {
-        if started.elapsed() > read_timeout {
-            return Err("timed out while reading the request".into());
+        if let Some(index) = find_subslice(buffer, b"\r\n\r\n") {
+            header_end = index;
+            break;
         }
+        if buffer.len() > 64 * 1024 {
+            return Err("request headers too large".into());
+        }
+        let mut chunk = [0u8; 4096];
         match stream.read(&mut chunk) {
             Ok(0) => {
                 if buffer.is_empty() {
@@ -1225,17 +1361,21 @@ fn read_request(
                 }
                 return Err("connection closed before headers".into());
             }
-            Ok(n) => {
-                buffer.extend_from_slice(&chunk[..n]);
-                if buffer.windows(4).any(|w| w == b"\r\n\r\n") {
-                    header_end = buffer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-                    break;
+            Ok(n) => buffer.extend_from_slice(&chunk[..n]),
+            Err(error) => {
+                // An idle keep-alive connection that times out or closes
+                // before sending anything is not a malformed request.
+                if buffer.is_empty() {
+                    return Ok(None);
                 }
-                if buffer.len() > 128 * 1024 {
-                    return Err("request headers too large".into());
-                }
+                return Err(format!("read error: {error}"));
             }
-            Err(error) => return Err(format!("read error: {error}")),
+        }
+        if started.elapsed() > read_timeout {
+            if buffer.is_empty() {
+                return Ok(None);
+            }
+            return Err("timed out while reading the request".into());
         }
     }
     let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
@@ -1244,6 +1384,8 @@ fn read_request(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().ok_or("missing method")?.to_uppercase();
     let raw_path = parts.next().ok_or("missing path")?;
+    let version = parts.next().unwrap_or("HTTP/1.1");
+    let http10 = version.eq_ignore_ascii_case("HTTP/1.0");
     // Accept the absolute-form request target required by RFC 9112 (a request
     // line like `GET http://host/path HTTP/1.1`).
     let raw_path = match raw_path
@@ -1300,22 +1442,32 @@ fn read_request(
             return Err("request body too large".into());
         }
     }
+    let connection = headers
+        .get("connection")
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_default();
+    let tokens: Vec<&str> = connection.split(',').map(|token| token.trim()).collect();
+    let keep_alive = if http10 {
+        tokens.contains(&"keep-alive")
+    } else {
+        !tokens.contains(&"close")
+    };
     let body_start = header_end + 4;
-    let mut pending = buffer[body_start.min(buffer.len())..].to_vec();
+    let mut pending = buffer[body_start..].to_vec();
     if pending.len() > max_body {
         return Err("request body too large".into());
     }
-    let deadline = started + read_timeout;
-    let body = if chunked {
+    let (body, consumed) = if chunked {
         read_chunked_request(stream, &mut pending, deadline, max_body)?
     } else {
         ensure_pending(stream, &mut pending, content_length, deadline, max_body)?;
         if pending.len() < content_length {
             return Err("connection closed before the request body completed".into());
         }
-        pending.truncate(content_length);
-        pending
+        (pending[..content_length].to_vec(), content_length)
     };
+    // Keep whatever followed this request for the next one on the connection.
+    *buffer = pending[consumed..].to_vec();
     let content_type = headers.get("content-type").cloned().unwrap_or_default();
     let (form, files) = if content_type
         .to_ascii_lowercase()
@@ -1333,11 +1485,12 @@ fn read_request(
         body,
         form,
         files,
+        keep_alive,
     }))
 }
 
-fn fill_body(
-    stream: &mut std::net::TcpStream,
+fn fill_body<S: Read>(
+    stream: &mut S,
     pending: &mut Vec<u8>,
     deadline: Instant,
     max_body: usize,
@@ -1362,8 +1515,8 @@ fn fill_body(
     }
 }
 
-fn ensure_pending(
-    stream: &mut std::net::TcpStream,
+fn ensure_pending<S: Read>(
+    stream: &mut S,
     pending: &mut Vec<u8>,
     needed: usize,
     deadline: Instant,
@@ -1377,8 +1530,8 @@ fn ensure_pending(
     Ok(())
 }
 
-fn read_body_line(
-    stream: &mut std::net::TcpStream,
+fn read_body_line<S: Read>(
+    stream: &mut S,
     pending: &mut Vec<u8>,
     pos: &mut usize,
     deadline: Instant,
@@ -1403,12 +1556,12 @@ fn read_body_line(
 /// Decode a `Transfer-Encoding: chunked` request body. RFC 9112 framing
 /// overhead is allowed on top of `max_body` so the decoded body keeps the
 /// same limit as a `Content-Length` request.
-fn read_chunked_request(
-    stream: &mut std::net::TcpStream,
+fn read_chunked_request<S: Read>(
+    stream: &mut S,
     pending: &mut Vec<u8>,
     deadline: Instant,
     max_body: usize,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, usize), String> {
     let limit = max_body.saturating_add(64 * 1024);
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -1441,7 +1594,7 @@ fn read_chunked_request(
         }
         pos += 2;
     }
-    Ok(out)
+    Ok((out, pos))
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1590,17 +1743,8 @@ fn parse_multipart_form(content_type: &str, body: &[u8]) -> Result<MultipartForm
     Ok((form, files))
 }
 
-fn write_response(
-    stream: &mut std::net::TcpStream,
-    value: Value,
-    head_only: bool,
-    log: bool,
-    request: &HttpRequest,
-) -> std::io::Result<()> {
+fn prepare_response(value: Value, head_only: bool, close: bool) -> PreparedResponse {
     let (status, mut headers, content_type, body) = normalize_response(value);
-    if log {
-        eprintln!("{} {} -> {}", request.method, request.path, status);
-    }
     let has_type = headers
         .iter()
         .any(|(key, _)| key.eq_ignore_ascii_case("content-type"));
@@ -1608,7 +1752,10 @@ fn write_response(
         headers.push(("Content-Type".into(), content_type));
     }
     headers.push(("Content-Length".into(), body.len().to_string()));
-    headers.push(("Connection".into(), "close".into()));
+    headers.push((
+        "Connection".into(),
+        if close { "close".into() } else { "keep-alive".into() },
+    ));
     let mut head = format!("HTTP/1.1 {} {}\r\n", status, reason_phrase(status));
     for (key, value) in &headers {
         if key.contains('\r') || key.contains('\n') || value.contains('\r') || value.contains('\n')
@@ -1621,15 +1768,15 @@ fn write_response(
         head.push_str("\r\n");
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
+    let mut bytes = head.into_bytes();
     if !head_only {
-        stream.write_all(&body)?;
+        bytes.extend_from_slice(&body);
     }
-    stream.flush()
+    PreparedResponse { status, bytes }
 }
 
-fn write_simple_response(
-    stream: &mut std::net::TcpStream,
+fn write_simple_response<S: Write>(
+    stream: &mut S,
     status: i64,
     content_type: &str,
     body: &str,

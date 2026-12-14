@@ -3,6 +3,7 @@
 
 import pathlib
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -154,6 +155,65 @@ def raw_response(host, port, request):
     return int(head.split(b" ", 2)[1]), body
 
 
+def read_http_response(file):
+    status = int(file.readline().split(b" ", 2)[1])
+    headers = {}
+    while True:
+        line = file.readline()
+        if line in (b"\r\n", b"\n", b""):
+            break
+        key, _, value = line.decode().partition(":")
+        headers[key.strip().lower()] = value.strip()
+    body = file.read(int(headers.get("content-length", "0")))
+    return status, headers, body
+
+
+def check_keep_alive(port):
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        file = sock.makefile("rb")
+        sock.sendall(b"GET /json HTTP/1.1\r\nHost: x\r\n\r\n")
+        status, headers, body = read_http_response(file)
+        assert status == 200 and headers["connection"] == "keep-alive"
+        assert b"saludo" in body
+        sock.sendall(b"GET /bytes HTTP/1.1\r\nHost: x\r\n\r\n")
+        status, headers, body = read_http_response(file)
+        assert status == 200 and body == bytes([0, 255, 10])
+        sock.sendall(b"GET /json HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+        status, headers, _ = read_http_response(file)
+        assert status == 200 and headers["connection"] == "close"
+        assert sock.recv(1) == b""
+    # Two pipelined requests in a single write, no waiting in between.
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        file = sock.makefile("rb")
+        sock.sendall(
+            b"GET /json HTTP/1.1\r\nHost: x\r\n\r\n"
+            b"GET /bytes HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+        )
+        assert read_http_response(file)[0] == 200
+        status, _, body = read_http_response(file)
+        assert status == 200 and body == bytes([0, 255, 10])
+    # HTTP/1.0 closes unless the client asks for keep-alive.
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        file = sock.makefile("rb")
+        sock.sendall(b"GET /json HTTP/1.0\r\n\r\n")
+        assert read_http_response(file)[1]["connection"] == "close"
+    with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
+        file = sock.makefile("rb")
+        sock.sendall(b"GET /json HTTP/1.0\r\nConnection: keep-alive\r\n\r\n")
+        assert read_http_response(file)[1]["connection"] == "keep-alive"
+        sock.sendall(b"GET /bytes HTTP/1.0\r\nConnection: close\r\n\r\n")
+        status, _, body = read_http_response(file)
+        assert status == 200 and body == bytes([0, 255, 10])
+
+
+TLS_SERVER = r'''
+handler := fn(req)
+    return web.json({seguro: true})
+end
+web.serve(@PORT@, handler, {host: "127.0.0.1", log: false, tls: {cert: "@CERT@", key: "@KEY@"}})
+'''
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: tools/test_http.py /path/to/sen")
@@ -161,6 +221,7 @@ def main():
     port = free_port()
     static_port = free_port()
     composed_port = free_port()
+    tls_port = free_port()
     with tempfile.TemporaryDirectory(prefix="senion-http-") as temp:
         root = pathlib.Path(temp)
         (root / "x.bin").write_bytes(bytes([0, 1, 255, 16]))
@@ -179,6 +240,20 @@ def main():
         )
         (root / "client.sen").write_text(
             CLIENT.replace("@PORT@", str(port)).replace("@STATIC_PORT@", str(static_port))
+        )
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", str(root / "key.pem"), "-out", str(root / "cert.pem"),
+                "-days", "1", "-subj", "/CN=localhost",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        (root / "tls.sen").write_text(
+            TLS_SERVER.replace("@PORT@", str(tls_port))
+            .replace("@CERT@", str(root / "cert.pem"))
+            .replace("@KEY@", str(root / "key.pem"))
         )
         (root / "composed.sen").write_text(
             COMPOSED.replace("@PORT@", str(composed_port)).replace("@ROOT@", str(root))
@@ -201,10 +276,17 @@ def main():
             stderr=subprocess.PIPE,
             text=True,
         )
+        tls_server = subprocess.Popen(
+            [sen, str(root / "tls.sen")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         try:
             wait_ready(server, port)
             wait_ready(static, static_port)
             wait_ready(composed, composed_port)
+            wait_ready(tls_server, tls_port)
             negative = (
                 b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n"
                 b"Connection: close\r\n\r\n"
@@ -257,11 +339,28 @@ def main():
             )
             assert status == 200 and body == bytes([0, 1, 255, 16])
             assert raw_status("127.0.0.1", composed_port, "/nope.bin") == 404
+            check_keep_alive(port)
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            with socket.create_connection(("127.0.0.1", tls_port), timeout=15) as plain:
+                with context.wrap_socket(plain, server_hostname="localhost") as tls:
+                    tls.sendall(
+                        b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                    )
+                    data = b""
+                    while True:
+                        chunk = tls.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+            assert data.startswith(b"HTTP/1.1 200") and b"seguro" in data
         finally:
             stop(server)
             stop(static)
             stop(composed)
-    print("HTTP binario, descarga y multipart: ok")
+            stop(tls_server)
+    print("HTTP binario, multipart, keep-alive y TLS: ok")
 
 
 if __name__ == "__main__":
