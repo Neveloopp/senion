@@ -1243,39 +1243,60 @@ fn read_request(
     };
     let path = percent_decode(path, false);
     let mut headers = BTreeMap::new();
+    let mut content_lengths: Vec<String> = Vec::new();
+    let mut transfer_encodings: Vec<String> = Vec::new();
     for line in lines {
         if let Some((key, value)) = line.split_once(':') {
-            headers.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+            let key = key.trim().to_ascii_lowercase();
+            let value = value.trim().to_string();
+            if key == "content-length" {
+                content_lengths.push(value.clone());
+            }
+            if key == "transfer-encoding" {
+                transfer_encodings.push(value.clone());
+            }
+            headers.insert(key, value);
         }
     }
-    let content_length = headers
-        .get("content-length")
-        .and_then(|s| s.parse::<usize>().ok())
-        .unwrap_or(0);
-    if content_length > max_body {
-        return Err("request body too large".into());
+    // Framing rules (RFC 9112): reject ambiguous bodies to avoid request
+    // smuggling through an intermediary proxy.
+    if !content_lengths.is_empty() && !transfer_encodings.is_empty() {
+        return Err("both content-length and transfer-encoding".into());
+    }
+    if content_lengths.len() > 1 && content_lengths.iter().any(|v| v != &content_lengths[0]) {
+        return Err("conflicting content-length headers".into());
+    }
+    let chunked = transfer_encodings
+        .iter()
+        .any(|value| value.eq_ignore_ascii_case("chunked"));
+    if !transfer_encodings.is_empty() && !chunked {
+        return Err("unsupported transfer-encoding".into());
+    }
+    let mut content_length = 0usize;
+    if let Some(value) = content_lengths.first() {
+        content_length = value
+            .parse::<usize>()
+            .map_err(|_| format!("invalid content-length `{value}`"))?;
+        if content_length > max_body {
+            return Err("request body too large".into());
+        }
     }
     let body_start = header_end + 4;
-    let mut body = buffer[body_start.min(buffer.len())..].to_vec();
-    if body.len() > max_body {
+    let mut pending = buffer[body_start.min(buffer.len())..].to_vec();
+    if pending.len() > max_body {
         return Err("request body too large".into());
     }
-    while body.len() < content_length {
-        if started.elapsed() > read_timeout {
-            return Err("timed out while reading the request body".into());
+    let deadline = started + read_timeout;
+    let body = if chunked {
+        return Err("chunked requests are not supported".into());
+    } else {
+        ensure_pending(stream, &mut pending, content_length, deadline, max_body)?;
+        if pending.len() < content_length {
+            return Err("connection closed before the request body completed".into());
         }
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                body.extend_from_slice(&chunk[..n]);
-                if body.len() > max_body {
-                    return Err("request body too large".into());
-                }
-            }
-            Err(error) => return Err(format!("read body error: {error}")),
-        }
-    }
-    body.truncate(content_length);
+        pending.truncate(content_length);
+        pending
+    };
     let content_type = headers.get("content-type").cloned().unwrap_or_default();
     let (form, files) = if content_type
         .to_ascii_lowercase()
@@ -1296,6 +1317,47 @@ fn read_request(
     }))
 }
 
+fn fill_body(
+    stream: &mut std::net::TcpStream,
+    pending: &mut Vec<u8>,
+    deadline: Instant,
+    max_body: usize,
+) -> Result<bool, String> {
+    if pending.len() > max_body {
+        return Err("request body too large".into());
+    }
+    if Instant::now() >= deadline {
+        return Err("timed out while reading the request body".into());
+    }
+    let mut chunk = [0u8; 4096];
+    match stream.read(&mut chunk) {
+        Ok(0) => Ok(false),
+        Ok(read) => {
+            pending.extend_from_slice(&chunk[..read]);
+            if pending.len() > max_body {
+                return Err("request body too large".into());
+            }
+            Ok(true)
+        }
+        Err(error) => Err(format!("read body error: {error}")),
+    }
+}
+
+fn ensure_pending(
+    stream: &mut std::net::TcpStream,
+    pending: &mut Vec<u8>,
+    needed: usize,
+    deadline: Instant,
+    max_body: usize,
+) -> Result<(), String> {
+    while pending.len() < needed {
+        if !fill_body(stream, pending, deadline, max_body)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     if needle.is_empty() {
         return Some(0);
@@ -1304,7 +1366,6 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         .windows(needle.len())
         .position(|window| window == needle)
 }
-
 fn multipart_boundary(content_type: &str) -> Option<String> {
     let mut parts = content_type.split(';');
     if !parts

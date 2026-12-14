@@ -122,10 +122,13 @@ def stop(process):
 
 
 def raw_status(host, port, target):
+    request = f"GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
+    return raw_status_bytes(host, port, request)
+
+
+def raw_status_bytes(host, port, request):
     with socket.create_connection((host, port), timeout=5) as sock:
-        sock.sendall(
-            f"GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
-        )
+        sock.sendall(request)
         data = b""
         while True:
             chunk = sock.recv(4096)
@@ -175,6 +178,21 @@ def main():
         try:
             wait_ready(server, port)
             wait_ready(static, static_port)
+            negative = (
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            assert raw_status_bytes("127.0.0.1", port, negative) == 400
+            duplicate = (
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n"
+                b"Content-Length: 4\r\nConnection: close\r\n\r\nabc"
+            )
+            assert raw_status_bytes("127.0.0.1", port, duplicate) == 400
+            smuggled = (
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n"
+                b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\nabc"
+            )
+            assert raw_status_bytes("127.0.0.1", port, smuggled) == 400
             result = subprocess.run(
                 [sen, str(root / "client.sen")],
                 capture_output=True,
