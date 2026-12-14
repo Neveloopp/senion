@@ -20,6 +20,7 @@ path = "src/lib.rs"
 
 [dependencies]
 base64 = "=0.22.1"
+ed25519-dalek = "=3.0.0"
 getrandom = "=0.4.4"
 hmac = "=0.13.0"
 rustls = { version = "=0.23.35", default-features = false, features = ["std", "tls12", "custom-provider"] }

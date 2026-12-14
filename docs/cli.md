@@ -29,6 +29,7 @@ Sin argumentos, `sen` abre el REPL. `sen help` imprime la ayuda y termina con c�
 | `sen search <texto>` | | Busca paquetes en GitHub. |
 | `sen doctor` | | Diagnóstico de la instalación. |
 | `sen upgrade` | | Descarga e instala la última release. |
+| `sen verify-release <SHA256SUMS> [firma]` | | Verifica la firma Ed25519 de un release. |
 | `sen uninstall` | | Elimina el binario y el bloque de `PATH`. |
 | `sen version` | `-v`, `--version` | Versión. |
 | `sen help` | `-h`, `--help` | Ayuda. |
@@ -270,7 +271,16 @@ sen upgrade
 sen uninstall
 ```
 
-`sen upgrade` descarga el instalador del último release y lo ejecuta con el mismo comportamiento que la instalación inicial (verifica SHA-256 y actualiza el binario). `sen uninstall` elimina el ejecutable actual y el bloque `# >>> senion >>>` que el instalador añadió al perfil del shell. No borra proyectos ni `sen_modules/`.
+`sen upgrade` descarga el instalador del último release junto con `SHA256SUMS` y `SHA256SUMS.ed25519`, verifica la firma Ed25519 y el SHA-256 del propio instalador con la clave pública embebida y solo entonces lo ejecuta; el instalador vuelve a verificar la firma y el binario. Después actualiza el ejecutable con el mismo comportamiento que la instalación inicial. `sen uninstall` elimina el ejecutable actual y el bloque `# >>> senion >>>` que el instalador añadió al perfil del shell. No borra proyectos ni `sen_modules/`.
+
+## `sen verify-release`
+
+```bash
+sen verify-release SHA256SUMS
+sen verify-release SHA256SUMS firma.ed25519
+```
+
+Comprueba que `SHA256SUMS` está firmado con la clave Ed25519 de releases embebida en el binario. Sin segundo argumento usa `<SHA256SUMS>.ed25519`. Termina con código 1 si la firma falta, tiene un tamaño incorrecto o no es válida. El instalador y `sen upgrade` usan la misma verificación.
 
 ## Códigos de salida
 

@@ -9,6 +9,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 ### Añadido
 
 - **S-01:** `senion.lock` fija el commit exacto de cada dependencia; `sen install` falla si la referencia se movió o si `sen_modules/` está en otro commit. `sen add --update` acepta el cambio y reescribe el lockfile.
+- **S-02:** las releases se firman con Ed25519 (`SHA256SUMS.ed25519`) y GPG (`SHA256SUMS.asc`); `sen verify-release` valida la firma y `sen upgrade` verifica el instalador (firma y SHA-256) antes de ejecutarlo. `SENION_REQUIRE_SIGNATURE=1` hace obligatoria la verificación en los instaladores.
 - Operadores bit a bit `|`, `^`, `&`, `<<`, `>>`, `~` y sus asignaciones compuestas, con precedencia de Python.
 - `tools/test_gc.py`: estrés del colector con 1000/5000/20000 cierres vivos.
 - `tools/fuzz_smoke.py`: 300 entradas pseudoaleatorias a `sen check` sin pánico ni caída, en CI.

@@ -60,7 +60,7 @@ cd senion
 sen doctor
 ```
 
-El instalador descarga el binario de la release que corresponde a tu plataforma y verifica su SHA-256. Si no existe un binario publicado, compila desde el código fuente con Cargo. Por defecto instala en una carpeta que ya esté en el `PATH`; puedes cambiarlo con `SENION_INSTALL_DIR=/ruta ./install.sh`.
+El instalador descarga el binario de la release que corresponde a tu plataforma, verifica la firma Ed25519 de `SHA256SUMS` y el SHA-256 del archivo. Si no existe un binario publicado, compila desde el código fuente con Cargo. Por defecto instala en una carpeta que ya esté en el `PATH`; puedes cambiarlo con `SENION_INSTALL_DIR=/ruta ./install.sh`.
 
 ### Desde el zip de distribución
 

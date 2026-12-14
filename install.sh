@@ -21,6 +21,11 @@ REPO=${SENION_REPO:-Neveloopp/senion}
 VERSION=${SENION_VERSION:-}
 BEGIN="# >>> senion >>>"
 END="# <<< senion <<<"
+# Release signing key (Ed25519). The paired public key also lives in
+# keys/release-ed25519.pem and is embedded in the `sen` binary.
+RELEASE_PUBLIC_KEY='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAChupuledHuUx5NWShKD8kGV42yBAJlMePlL0j3PwojY=
+-----END PUBLIC KEY-----'
 
 info() { printf '%s\n' "$*"; }
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -150,6 +155,7 @@ download_binary() {
     info "  downloading $base/$ASSET"
     fetch "$base/$ASSET" "$TMP/$ASSET"
     fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS"
+    verify_release "$base" || fail "could not verify the release signature"
 
     expected=$(awk -v name="$ASSET" '$2 == name || $2 == "*" name { print $1; exit }' "$TMP/SHA256SUMS")
     [ -n "$expected" ] || fail "SHA256SUMS has no entry for $ASSET"
@@ -161,6 +167,48 @@ download_binary() {
     found=$(find "$TMP/unpack" -type f -name "$EXE" | head -n 1)
     [ -n "$found" ] || fail "$ASSET does not contain $EXE"
     cp "$found" "$DEST/$EXE" || fail "could not install into $DEST"
+}
+
+# Verify SHA256SUMS.ed25519 with the embedded key. Uses, in order: the
+# installed `sen` (upgrade path), openssl (Ed25519 support), or nothing.
+# In the last case it warns unless SENION_REQUIRE_SIGNATURE=1.
+verify_release() {
+    base=$1
+    if ! fetch "$base/SHA256SUMS.ed25519" "$TMP/SHA256SUMS.ed25519" 2>/dev/null; then
+        if [ "${SENION_REQUIRE_SIGNATURE:-0}" = "1" ]; then
+            fail "the release does not publish a SHA256SUMS.ed25519 signature"
+        fi
+        info "  warning: release signature not available; only SHA-256 was checked"
+        return 0
+    fi
+    if command -v sen >/dev/null 2>&1; then
+        if output=$(sen verify-release "$TMP/SHA256SUMS" "$TMP/SHA256SUMS.ed25519" 2>&1); then
+            info "  release signature verified"
+            return 0
+        fi
+        case "$output" in
+            # sen older than 1.0.0-beta.6 has no verify-release; fall back.
+            *"usage: sen verify-release"*) ;;
+            *) fail "release signature verification failed" ;;
+        esac
+    fi
+    if command -v openssl >/dev/null 2>&1; then
+        printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$TMP/release-ed25519.pem"
+        if output=$(openssl pkeyutl -verify -pubin -inkey "$TMP/release-ed25519.pem" \
+            -rawin -in "$TMP/SHA256SUMS" -sigfile "$TMP/SHA256SUMS.ed25519" 2>&1); then
+            info "  release signature verified"
+            return 0
+        fi
+        case "$output" in
+            *"Verification Failure"*|*"verification failure"*)
+                fail "release signature is not valid"
+                ;;
+        esac
+    fi
+    if [ "${SENION_REQUIRE_SIGNATURE:-0}" = "1" ]; then
+        fail "no Ed25519 verifier available (install openssl or use sen verify-release)"
+    fi
+    info "  warning: release signature not verified; only SHA-256 was checked"
 }
 
 build_binary() {

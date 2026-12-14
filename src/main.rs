@@ -8,6 +8,7 @@ use senion::lexer::Lexer;
 use senion::loader;
 use senion::parser;
 use senion::pkg;
+use senion::release;
 use senion::vm::Vm;
 use senion::VERSION;
 
@@ -35,6 +36,8 @@ Projects and GitHub packages:
 Utilities:
   sen doctor                       Check the installation
   sen upgrade                      Install the latest release
+  sen verify-release <SHA256SUMS> [firma]
+                                   Verify a release checksum signature
   sen uninstall                    Remove the binary and PATH entry
   sen version                      Print version information
   sen help                         Show this help
@@ -89,6 +92,7 @@ fn run_cli() -> ExitCode {
         "search" => cmd_search(rest),
         "doctor" => cmd_doctor(rest),
         "upgrade" => cmd_upgrade(rest),
+        "verify-release" => cmd_verify_release(rest),
         "uninstall" => cmd_uninstall(rest),
         "version" | "-v" | "--version" => {
             println!("sen {VERSION}");
@@ -784,43 +788,137 @@ fn release_repo() -> Result<String, String> {
     Ok(repo)
 }
 
+fn release_base() -> Result<String, String> {
+    if let Ok(base) = std::env::var("SENION_BASE_URL") {
+        if !base.is_empty() {
+            return Ok(base.trim_end_matches('/').to_string());
+        }
+    }
+    let repo = release_repo()?;
+    Ok(format!(
+        "https://github.com/{repo}/releases/latest/download"
+    ))
+}
+
+fn download(url: &str, dest: &Path) -> Result<(), String> {
+    let status = if which("curl").is_some() {
+        Command::new("curl")
+            .args([
+                "-fsSL",
+                "--retry",
+                "3",
+                "--connect-timeout",
+                "15",
+                url,
+                "-o",
+            ])
+            .arg(dest)
+            .status()
+    } else if which("wget").is_some() {
+        Command::new("wget")
+            .args(["-q", url, "-O"])
+            .arg(dest)
+            .status()
+    } else {
+        return Err("error: curl or wget is required to download a release".into());
+    };
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("error: could not download {url} ({status})")),
+        Err(error) => Err(format!("error: could not run the downloader: {error}")),
+    }
+}
+
+fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let length = std::fs::metadata(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?
+        .len();
+    if length > limit {
+        return Err(format!("{} is unexpectedly large", path.display()));
+    }
+    std::fs::read(path).map_err(|error| format!("could not read {}: {error}", path.display()))
+}
+
+/// Download `install.sh`/`install.ps1` with the signed checksums and verify
+/// both the signature and the script hash before it is executed.
+fn verified_installer(base: &str, script: &str, dir: &Path) -> Result<PathBuf, String> {
+    let script_path = dir.join(script);
+    let sums_path = dir.join("SHA256SUMS");
+    let signature_path = dir.join("SHA256SUMS.ed25519");
+    download(&format!("{base}/{script}"), &script_path)?;
+    download(&format!("{base}/SHA256SUMS"), &sums_path)?;
+    download(&format!("{base}/SHA256SUMS.ed25519"), &signature_path)?;
+
+    let checksums = read_limited(&sums_path, 1024 * 1024)?;
+    let signature = read_limited(&signature_path, 4096)?;
+    release::verify_signature(&checksums, &signature)?;
+    let checksums = String::from_utf8_lossy(&checksums);
+    release::verify_file(&checksums, script, &script_path)?;
+    Ok(script_path)
+}
+
+fn cmd_verify_release(args: &[String]) -> Result<i32, String> {
+    if args.is_empty() || args.len() > 2 {
+        return usage("usage: sen verify-release <SHA256SUMS> [firma.ed25519]");
+    }
+    let sums_path = PathBuf::from(&args[0]);
+    let signature_path = match args.get(1) {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let mut path = sums_path.clone().into_os_string();
+            path.push(".ed25519");
+            PathBuf::from(path)
+        }
+    };
+    let checksums = read_limited(&sums_path, 1024 * 1024)?;
+    let signature = read_limited(&signature_path, 4096)?;
+    release::verify_signature(&checksums, &signature)?;
+    println!("release signature: ok");
+    Ok(0)
+}
+
 fn cmd_upgrade(args: &[String]) -> Result<i32, String> {
     if !args.is_empty() {
         return usage("usage: sen upgrade");
     }
-    let repo = release_repo()?;
+    let base = release_base()?;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let dir = std::env::temp_dir().join(format!("senion-upgrade-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("error: could not create {}: {error}", dir.display()))?;
+
     #[cfg(unix)]
-    let status = {
-        let url = format!("https://github.com/{repo}/releases/latest/download/install.sh");
-        let script = format!(
-            "if command -v curl >/dev/null 2>&1; then curl -fsSL --retry 3 {url} | sh; \
-             elif command -v wget >/dev/null 2>&1; then wget -qO- {url} | sh; \
-             else echo 'error: curl or wget is required' >&2; exit 1; fi"
-        );
-        Command::new("sh").arg("-c").arg(script).status()
-    };
-    #[cfg(windows)]
-    let status = {
-        let url = format!("https://github.com/{repo}/releases/latest/download/install.ps1");
-        let script = format!(
-            "$ProgressPreference='SilentlyContinue'; irm {} | iex",
-            ps_quote(&url)
-        );
-        Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &script,
-            ])
+    let result = (|| {
+        let script = verified_installer(&base, "install.sh", &dir)?;
+        match Command::new("sh")
+            .arg(&script)
+            .env("SENION_BASE_URL", &base)
+            .env("SENION_VERIFIED_RELEASE", "1")
             .status()
-    };
-    match status {
-        Ok(status) if status.success() => Ok(0),
-        Ok(status) => Err(format!("error: installer exited with {status}")),
-        Err(error) => Err(format!("error: could not start the installer: {error}")),
-    }
+        {
+            Ok(status) if status.success() => Ok(0),
+            Ok(status) => Err(format!("error: installer exited with {status}")),
+            Err(error) => Err(format!("error: could not start the installer: {error}")),
+        }
+    })();
+    #[cfg(windows)]
+    let result = (|| {
+        let script = verified_installer(&base, "install.ps1", &dir)?;
+        match Command::new("powershell")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .status()
+        {
+            Ok(status) if status.success() => Ok(0),
+            Ok(status) => Err(format!("error: installer exited with {status}")),
+            Err(error) => Err(format!("error: could not start the installer: {error}")),
+        }
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
 }
 
 fn cmd_uninstall(args: &[String]) -> Result<i32, String> {

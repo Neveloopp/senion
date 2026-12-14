@@ -11,8 +11,62 @@
 #   SENION_INSTALL_DIR   destination directory
 #   SENION_REPO          GitHub repository (default: Neveloopp/senion)
 #   SENION_BIN           install this binary instead of downloading one
+#   SENION_BASE_URL      override the download base URL (mirrors and tests)
+#   SENION_REQUIRE_SIGNATURE=1  fail when the Ed25519 signature cannot be checked
 
 $ErrorActionPreference = "Stop"
+
+# Release signing key (Ed25519). The paired public key also lives in
+# keys/release-ed25519.pem and is embedded in the `sen` binary.
+$ReleasePublicKey = @"
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAChupuledHuUx5NWShKD8kGV42yBAJlMePlL0j3PwojY=
+-----END PUBLIC KEY-----
+"@
+
+function Verify-Release([string]$Base, [string]$Tmp) {
+    $sums = Join-Path $Tmp "SHA256SUMS"
+    $signature = Join-Path $Tmp "SHA256SUMS.ed25519"
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "$Base/SHA256SUMS.ed25519" -OutFile $signature
+    } catch {
+        if ($env:SENION_REQUIRE_SIGNATURE -eq "1") {
+            throw "the release does not publish a SHA256SUMS.ed25519 signature"
+        }
+        Write-Host "  warning: release signature not available; only SHA-256 was checked"
+        return
+    }
+
+    $sen = Get-Command sen -ErrorAction SilentlyContinue
+    if ($sen) {
+        $output = & $sen.Source verify-release $sums $signature 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "  release signature verified"
+            return
+        }
+        if (($output | Out-String) -notmatch "usage: sen verify-release") {
+            throw "release signature verification failed"
+        }
+    }
+
+    $openssl = Get-Command openssl -ErrorAction SilentlyContinue
+    if ($openssl) {
+        $keyPath = Join-Path $Tmp "release-ed25519.pem"
+        Set-Content -Path $keyPath -Value $ReleasePublicKey -NoNewline
+        $output = & $openssl.Source pkeyutl -verify -pubin -inkey $keyPath `
+            -rawin -in $sums -sigfile $signature 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host "  release signature verified"
+            return
+        }
+        throw "release signature is not valid"
+    }
+
+    if ($env:SENION_REQUIRE_SIGNATURE -eq "1") {
+        throw "no Ed25519 verifier available (install openssl or sen)"
+    }
+    Write-Host "  warning: release signature not verified; only SHA-256 was checked"
+}
 
 function Main {
     $repo = if ($env:SENION_REPO) { $env:SENION_REPO } else { "Neveloopp/senion" }
@@ -28,6 +82,9 @@ function Main {
         $base = "https://github.com/$repo/releases/download/v$($env:SENION_VERSION)"
     } else {
         $base = "https://github.com/$repo/releases/latest/download"
+    }
+    if ($env:SENION_BASE_URL) {
+        $base = $env:SENION_BASE_URL.TrimEnd("/")
     }
 
     $dest = if ($env:SENION_INSTALL_DIR) {
@@ -48,6 +105,7 @@ function Main {
             Write-Host "  downloading $base/$asset"
             Invoke-WebRequest -UseBasicParsing -Uri "$base/$asset" -OutFile $archive
             Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums
+            Verify-Release $base $tmp
 
             $line = Select-String -Path $sums -Pattern ([regex]::Escape($asset) + '\s*$') |
                 Select-Object -First 1

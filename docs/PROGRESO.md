@@ -57,7 +57,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-11 | Baja | completado | (commit B-11) | `tools/test_fetch.py` | `header_values` y `cookies` |
 | B-12 | Baja | completado | (commit B-12) | `tests/core.test.sen` | profundidad de recursión |
 | S-01 | Media | completado | (commit S-01) | `src/pkg.rs` tests | `senion.lock` con commit fijado |
-| S-02 | Media | bloqueado | | — | firma de releases: requiere una clave que aporte el usuario |
+| S-02 | Media | completado | (commit S-02) | `tools/test_install.py`, `tools/test_upgrade.py` | Ed25519 + GPG, `sen verify-release`, `sen upgrade` verifica antes de ejecutar |
 | S-03 | Media | justificado | | `docs/arquitectura.md` | proveedor TLS puro fijado (decisión, documentada) |
 | S-04 | Media | completado | (commit B-06/S-04) | `tools/test_http.py` | request smuggling |
 | S-05 | Baja | completado | (commit S-05) | `tools/test_http.py` | symlinks en estáticos |
@@ -86,11 +86,11 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
 | G-FUZZ | Puerta | parcial | (commit G-FUZZ) | `tools/fuzz_smoke.py` | humo en CI; cargo-fuzz real pendiente |
 | G-UNSAFE | Puerta | completado | (commit G-UNSAFE) | CI `audit` | 0 `unsafe`, cargo-deny |
-| G-LOCK | Puerta | bloqueado | | — | firma (S-02): falta la clave |
+| G-LOCK | Puerta | completado | (commit S-02) | `tools/test_upgrade.py` | releases firmadas y verificadas por instaladores y `sen upgrade` |
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
 | G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
 | G-PERF | Puerta | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
-| G-RELEASE | Puerta | pendiente | | — | release verificada |
+| G-RELEASE | Puerta | pendiente | | — | publicar el tag v1.0.0-beta.6 y verificar sus assets y firmas |
 
 ## Justificaciones y plan (pendiente de aprobación del usuario)
 
@@ -106,7 +106,7 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 
 **Pendientes con plan concreto:**
 
-- **S-02 / G-LOCK (firma de releases):** bloqueado: hace falta una clave de firma que debe aportar el usuario (minisign/cosign). Plan: firmar `SHA256SUMS` y publicar la clave en el repositorio.
+- **S-02 / G-LOCK:** resuelto con Ed25519 (`SHA256SUMS.ed25519`, clave embebida en `sen` e instaladores) y firma GPG adicional (`SHA256SUMS.asc`). `sen upgrade` verifica firma y hash del instalador antes de ejecutarlo. Pruebas: `tools/test_install.py`, `tools/test_upgrade.py`.
 - **L-02, L-03, L-04, L-06, L-07, L-08, L-10, L-11:** funcionalidad nueva (fechas con zona, regex, `format`, llamada opcional, enteros grandes, errores estructurados, estáticos componibles, keep-alive/TLS de servidor).
 - **L-05 (módulos con espacios de nombres):** cambio de lenguaje grande; `use` es inclusión textual.
 - **G-FUZZ:** `tools/fuzz_smoke.py` cubre el humo en CI; falta `cargo-fuzz`/AFL real con corpus.
@@ -132,4 +132,4 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - G-FUZZ/G-ESTAB/G-ESPEC: `tools/fuzz_smoke.py` (300 entradas aleatorias sin pánico ni caída) en CI; `docs/estabilidad.md` y `docs/especificacion.md` (EBNF + semántica).
 - B-11: `fetch` devuelve `header_values` y `cookies`; un `Set-Cookie` repetido ya no se colapsa. Prueba en `tools/test_fetch.py`.
 - S-01: `senion.lock` fija el commit de cada dependencia; `sen add --update` re-pincha y `sen install` verifica. Pruebas Rust de pin, referencia movida y pin incorrecto.
-- B-11: `fetch` devuelve
+- S-02: releases firmadas con Ed25519 (`SHA256SUMS.ed25519`) y GPG (`SHA256SUMS.asc`); la clave pública va embebida en `sen`, `install.sh` e `install.ps1`. `sen verify-release` comprueba la firma; `sen upgrade` verifica firma y hash de `install.sh`/`install.ps1` antes de ejecutarlo. Pruebas: `tools/test_install.py` (instalación firmada, hash falso, firma falsa, firma ausente) y `tools/test_upgrade.py` (upgrade firmado, firma falsa, instalador manipulado).

@@ -16,6 +16,7 @@ pub mod loader;
 pub mod net;
 pub mod parser;
 pub mod pkg;
+pub mod release;
 pub mod tls;
 pub mod value;
 pub mod vm;

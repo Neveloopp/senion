@@ -135,10 +135,57 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cp install.sh install.ps1 keys/release-ed25519.pem keys/senion-release-key.asc release/
           cd release
-          sha256sum senion-*.tar.gz senion-*.zip > SHA256SUMS
-          cp ../install.sh ../install.ps1 .
+          sha256sum senion-*.tar.gz senion-*.zip install.sh install.ps1 \
+            release-ed25519.pem > SHA256SUMS
           ls -lh
+
+      - name: Sign checksums (Ed25519)
+        env:
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/release-ed25519.pem"
+          printf '%s\n' "$ED25519_PRIVATE_KEY" > "$key"
+          chmod 600 "$key"
+          openssl pkeyutl -sign -inkey "$key" -rawin \
+            -in release/SHA256SUMS -out release/SHA256SUMS.ed25519
+          rm -f "$key"
+          openssl pkeyutl -verify -pubin -inkey keys/release-ed25519.pem \
+            -rawin -in release/SHA256SUMS -sigfile release/SHA256SUMS.ed25519
+
+      - name: Sign checksums (GPG)
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -p "$GNUPGHOME"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          printf '%s' "$GPG_PASSPHRASE" | gpg --batch --pinentry-mode loopback \
+            --passphrase-fd 0 --armor --detach-sign \
+            --output release/SHA256SUMS.asc release/SHA256SUMS
+          gpg --batch --verify release/SHA256SUMS.asc release/SHA256SUMS
+
+      - name: Test signed installers
+        env:
+          ED25519_PRIVATE_KEY: ${{ secrets.ED25519_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/release-ed25519.pem"
+          printf '%s\n' "$ED25519_PRIVATE_KEY" > "$key"
+          chmod 600 "$key"
+          mkdir -p "$RUNNER_TEMP/linux"
+          tar -xzf release/senion-linux-x86_64.tar.gz -C "$RUNNER_TEMP/linux"
+          SENION_TEST_SIGNING_KEY="$key" python3 tools/test_install.py "$RUNNER_TEMP/linux/sen"
+          SENION_TEST_SIGNING_KEY="$key" python3 tools/test_upgrade.py "$RUNNER_TEMP/linux/sen"
+          rm -f "$key"
 
       - name: Sizes
         shell: bash
