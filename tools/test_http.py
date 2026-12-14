@@ -127,6 +127,11 @@ def raw_status(host, port, target):
 
 
 def raw_status_bytes(host, port, request):
+    status, _ = raw_response(host, port, request)
+    return status
+
+
+def raw_response(host, port, request):
     with socket.create_connection((host, port), timeout=5) as sock:
         sock.sendall(request)
         data = b""
@@ -135,7 +140,8 @@ def raw_status_bytes(host, port, request):
             if not chunk:
                 break
             data += chunk
-    return int(data.split(b" ", 2)[1])
+    head, _, body = data.partition(b"\r\n\r\n")
+    return int(head.split(b" ", 2)[1]), body
 
 
 def main():
@@ -193,6 +199,13 @@ def main():
                 b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\nabc"
             )
             assert raw_status_bytes("127.0.0.1", port, smuggled) == 400
+            chunked = (
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n\r\n"
+                b"5\r\nhola!\r\n0\r\n\r\n"
+            )
+            status, body = raw_response("127.0.0.1", port, chunked)
+            assert status == 200 and body == b"hola!"
             result = subprocess.run(
                 [sen, str(root / "client.sen")],
                 capture_output=True,

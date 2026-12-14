@@ -1288,7 +1288,7 @@ fn read_request(
     }
     let deadline = started + read_timeout;
     let body = if chunked {
-        return Err("chunked requests are not supported".into());
+        read_chunked_request(stream, &mut pending, deadline, max_body)?
     } else {
         ensure_pending(stream, &mut pending, content_length, deadline, max_body)?;
         if pending.len() < content_length {
@@ -1356,6 +1356,73 @@ fn ensure_pending(
         }
     }
     Ok(())
+}
+
+fn read_body_line(
+    stream: &mut std::net::TcpStream,
+    pending: &mut Vec<u8>,
+    pos: &mut usize,
+    deadline: Instant,
+    limit: usize,
+) -> Result<String, String> {
+    loop {
+        if let Some(index) = pending[*pos..].iter().position(|&b| b == b'\n') {
+            let end = *pos + index;
+            let mut line = pending[*pos..end].to_vec();
+            *pos = end + 1;
+            while matches!(line.last(), Some(b'\r')) {
+                line.pop();
+            }
+            return String::from_utf8(line).map_err(|_| "invalid chunk header".to_string());
+        }
+        if !fill_body(stream, pending, deadline, limit)? {
+            return Err("connection closed while reading a chunk header".into());
+        }
+    }
+}
+
+/// Decode a `Transfer-Encoding: chunked` request body. RFC 9112 framing
+/// overhead is allowed on top of `max_body` so the decoded body keeps the
+/// same limit as a `Content-Length` request.
+fn read_chunked_request(
+    stream: &mut std::net::TcpStream,
+    pending: &mut Vec<u8>,
+    deadline: Instant,
+    max_body: usize,
+) -> Result<Vec<u8>, String> {
+    let limit = max_body.saturating_add(64 * 1024);
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    loop {
+        let line = read_body_line(stream, pending, &mut pos, deadline, limit)?;
+        let size_text = line.split(';').next().unwrap_or_default().trim();
+        let size = usize::from_str_radix(size_text, 16)
+            .map_err(|_| format!("invalid chunk size `{size_text}`"))?;
+        if size == 0 {
+            loop {
+                let trailer = read_body_line(stream, pending, &mut pos, deadline, limit)?;
+                if trailer.is_empty() {
+                    break;
+                }
+            }
+            break;
+        }
+        if out.len() + size > max_body {
+            return Err("request body too large".into());
+        }
+        ensure_pending(stream, pending, pos + size, deadline, limit)?;
+        if pending.len() < pos + size {
+            return Err("connection closed in the middle of a chunk".into());
+        }
+        out.extend_from_slice(&pending[pos..pos + size]);
+        pos += size;
+        ensure_pending(stream, pending, pos + 2, deadline, limit)?;
+        if pending.len() < pos + 2 {
+            return Err("connection closed after a chunk".into());
+        }
+        pos += 2;
+    }
+    Ok(out)
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
