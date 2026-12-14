@@ -212,3 +212,18 @@ test("retornos y condiciones fusionados", fn()
     assert(texto < "b")
     assert(texto != "b")
 end)
+
+test("recursión profunda con error limpio", fn()
+    fn prof(n)
+        when n <= 0 then
+            return 0
+        end
+        return 1 + prof(n - 1)
+    end
+    assert(prof(1500) == 1500)
+
+    demasiado := attempt(fn()
+        return prof(10000)
+    end)
+    assert(demasiado.ok == false)
+end)

@@ -55,7 +55,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-09 | Baja | completado | | `tests/core.test.sen` | `x := 1; x := 2` avisa/error |
 | B-10 | Baja | pendiente | | — | E/S bloqueante (decisión de diseño) |
 | B-11 | Baja | completado | | `tools/test_fetch.py` | Set-Cookie múltiple |
-| B-12 | Baja | completado | | `tests/core.test.sen` | profundidad de recursión |
+| B-12 | Baja | completado | (commit B-12) | `tests/core.test.sen` | profundidad de recursión |
 | S-01 | Media | pendiente | | — | lockfile/verificación de paquetes |
 | S-02 | Media | pendiente | | — | firma de releases |
 | S-03 | Media | justificado | | docs | proveedor TLS (decisión) |
@@ -103,3 +103,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - B-07: el `request target` en forma absoluta (`GET http://host/path`) ya se reduce a la ruta. Prueba cruda en `tools/test_http.py`.
 - B-04: el lexer ignora un BOM UTF-8 inicial. Test Rust `ignores_a_leading_utf8_bom`.
 - S-07: `NO_PROXY=*` desactiva el proxy en `fetch`. Prueba en `tools/test_fetch.py` (proxy roto + `NO_PROXY=*`).
+- B-12: límite de recursión de 700 a 2000; error limpio por encima. Prueba en `tests/core.test.sen`.
