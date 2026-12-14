@@ -37,6 +37,16 @@ end
 web.serve(@PORT@, handler, {host: "127.0.0.1", log: false})
 '''
 
+COMPOSED = r'''
+files := web.static("@ROOT@")
+web.serve(@PORT@, fn(req)
+    when req.path == "/api/saludo" then
+        return web.json({saludo: "hola"})
+    end
+    return files(req)
+end, {host: "127.0.0.1", log: false})
+'''
+
 CLIENT = r'''
 url := "http://127.0.0.1:@PORT@"
 r := http.get_bytes(url + "/bytes")
@@ -150,6 +160,7 @@ def main():
     sen = str(pathlib.Path(sys.argv[1]).resolve())
     port = free_port()
     static_port = free_port()
+    composed_port = free_port()
     with tempfile.TemporaryDirectory(prefix="senion-http-") as temp:
         root = pathlib.Path(temp)
         (root / "x.bin").write_bytes(bytes([0, 1, 255, 16]))
@@ -169,6 +180,9 @@ def main():
         (root / "client.sen").write_text(
             CLIENT.replace("@PORT@", str(port)).replace("@STATIC_PORT@", str(static_port))
         )
+        (root / "composed.sen").write_text(
+            COMPOSED.replace("@PORT@", str(composed_port)).replace("@ROOT@", str(root))
+        )
         server = subprocess.Popen(
             [sen, str(root / "server.sen")],
             stdout=subprocess.PIPE,
@@ -181,9 +195,16 @@ def main():
             stderr=subprocess.PIPE,
             text=True,
         )
+        composed = subprocess.Popen(
+            [sen, str(root / "composed.sen")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
         try:
             wait_ready(server, port)
             wait_ready(static, static_port)
+            wait_ready(composed, composed_port)
             negative = (
                 b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n"
                 b"Connection: close\r\n\r\n"
@@ -227,9 +248,19 @@ def main():
             assert raw_status("127.0.0.1", static_port, "/nope.bin") == 404
             if has_symlink:
                 assert raw_status("127.0.0.1", static_port, "/link.txt") == 404
+            # web.static composes with API routes on the same server.
+            assert raw_status("127.0.0.1", composed_port, "/api/saludo") == 200
+            status, body = raw_response(
+                "127.0.0.1",
+                composed_port,
+                b"GET /x.bin HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            )
+            assert status == 200 and body == bytes([0, 1, 255, 16])
+            assert raw_status("127.0.0.1", composed_port, "/nope.bin") == 404
         finally:
             stop(server)
             stop(static)
+            stop(composed)
     print("HTTP binario, descarga y multipart: ok")
 
 

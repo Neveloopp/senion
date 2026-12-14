@@ -317,7 +317,7 @@ fn b_count(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let items = items_arg(args, 0, "lists.count")?;
     let count = match args.get(1) {
         None => items.len(),
-        Some(needle @ (Value::Closure(_) | Value::Native(_))) => {
+        Some(needle @ (Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_))) => {
             let mut count = 0usize;
             for (i, item) in items.into_iter().enumerate() {
                 if call_indexed(vm, needle, item, i)?.truthy() {

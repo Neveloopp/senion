@@ -146,7 +146,7 @@ impl Vm {
                     }
                     return self.call_value(main, Vec::new()).map(Some);
                 }
-                Value::Native(_) => {
+                Value::Native(_) | Value::NativeClosure(_) => {
                     return self.call_value(main, Vec::new()).map(Some);
                 }
                 _ => {}
@@ -163,6 +163,7 @@ impl Vm {
         match callee {
             Value::Closure(closure) => self.call_closure_slice(&closure, args),
             Value::Native(native) => self.call_native(&native, args),
+            Value::NativeClosure(native) => self.call_native_closure(&native, args),
             other => Err(RuntimeError::new(format!(
                 "cannot call a value of type {}",
                 other.type_name()
@@ -178,6 +179,41 @@ impl Vm {
         self.native_depth += 1;
         let result =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (native.func)(self, args)));
+        self.native_depth -= 1;
+        self.call_depth -= 1;
+        match result {
+            Ok(result) => match result {
+                Ok(value) => Ok(value),
+                Err(mut e) => {
+                    if e.frames.len() < 48 {
+                        e.frames.push(TraceFrame {
+                            function: native.name.to_string(),
+                            pos: None,
+                        });
+                    }
+                    Err(e)
+                }
+            },
+            Err(_) => Err(RuntimeError::new(format!(
+                "native function `{}` panicked",
+                native.name
+            ))),
+        }
+    }
+
+    fn call_native_closure(
+        &mut self,
+        native: &crate::value::NativeClosure,
+        args: &[Value],
+    ) -> VResult<Value> {
+        if self.call_depth >= self.max_call_depth {
+            return Err(RuntimeError::new("call stack overflow"));
+        }
+        self.call_depth += 1;
+        self.native_depth += 1;
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (native.func)(self, args, &native.state)
+        }));
         self.native_depth -= 1;
         self.call_depth -= 1;
         match result {
@@ -429,6 +465,7 @@ impl Vm {
     fn mark_value(value: &Value, envs: &mut HashSet<usize>, containers: &mut HashSet<usize>) {
         match value {
             Value::Closure(closure) => Self::mark_env(&closure.env, envs, containers),
+            Value::NativeClosure(native) => Self::mark_value(&native.state, envs, containers),
             Value::List(items) => {
                 let ptr = Rc::as_ptr(items) as *const () as usize;
                 if !containers.insert(ptr) {

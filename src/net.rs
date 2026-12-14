@@ -54,6 +54,7 @@ pub fn install(vm: &mut Vm) {
     let web = namespace(&[
         ("serve", web_serve),
         ("serve_static", web_serve_static),
+        ("static", web_static),
         ("text", web_text),
         ("bytes", web_bytes),
         ("html", web_html),
@@ -897,7 +898,7 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         ));
     }
     let handler = args[1].clone();
-    if !matches!(handler, Value::Closure(_) | Value::Native(_)) {
+    if !matches!(handler, Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)) {
         return Err(RuntimeError::new("web.serve expects a function handler"));
     }
     let opts = options(args, 2)
@@ -1125,53 +1126,45 @@ fn serve_connection(
 fn web_serve_static(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 3, "web.serve_static")?;
     let port = int_arg(args, 0, "web.serve_static")?;
-    let root = std::path::PathBuf::from(text_arg(args, 1, "web.serve_static")?);
-    let handler = Value::native("web.static_handler", static_handler);
-    // The static root is passed through a tiny wrapper stored in the VM's root.
-    let key = format!("%static{}", vm.random_u64());
-    let root = root
-        .canonicalize()
-        .map_err(|e| RuntimeError::new(format!("web.serve_static: {e}")))?;
-    let mut map = BTreeMap::new();
-    map.insert(
-        "root".into(),
-        Value::text(root.to_string_lossy().into_owned()),
-    );
-    let root_value = Value::map(map);
+    let root = text_arg(args, 1, "web.serve_static")?;
+    let handler = static_handler_value(&root, "web.serve_static")?;
     let mut serve_args = vec![Value::Int(port), handler];
     if let Some(opts) = args.get(2) {
         serve_args.push(opts.clone());
     }
-    vm.root.borrow_mut().vars.insert(key.clone(), root_value);
-    let result = web_serve(vm, &serve_args);
-    vm.root.borrow_mut().vars.remove(&key);
-    result
+    web_serve(vm, &serve_args)
 }
 
-fn static_handler(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+/// `web.static(root)`: a static-file handler with its root captured in the
+/// native closure. It can be called from another handler, so static files and
+/// API routes compose on the same server without global state.
+fn web_static(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 1, 1, "web.static")?;
+    let root = text_arg(args, 0, "web.static")?;
+    static_handler_value(&root, "web.static")
+}
+
+fn static_handler_value(root: &str, name: &str) -> VResult<Value> {
+    let root = std::path::PathBuf::from(root)
+        .canonicalize()
+        .map_err(|e| RuntimeError::new(format!("{name}: {e}")))?;
+    Ok(Value::native_closure(
+        "web.static_handler",
+        static_handler,
+        Value::text(root.to_string_lossy().into_owned()),
+    ))
+}
+
+fn static_handler(vm: &mut Vm, args: &[Value], state: &Value) -> VResult<Value> {
     let Some(Value::Map(request)) = args.first() else {
         return Err(RuntimeError::new("static handler expects a request map"));
     };
+    let Some(root) = state.as_text() else {
+        return Err(RuntimeError::new("static handler has an invalid root"));
+    };
     let request = request.borrow();
     let path = request.get("path").and_then(Value::as_text).unwrap_or("/");
-    let root_key = vm
-        .root
-        .borrow()
-        .vars
-        .iter()
-        .find(|(k, _)| k.starts_with("%static"))
-        .map(|(k, _)| k.clone());
-    let Some(root_key) = root_key else {
-        return web_not_found(vm, &[]);
-    };
-    let root = vm.root.borrow().vars.get(&root_key).cloned();
-    let Some(Value::Map(root)) = root else {
-        return web_not_found(vm, &[]);
-    };
-    let Some(Value::Text(root)) = root.borrow().get("root").cloned() else {
-        return web_not_found(vm, &[]);
-    };
-    let mut safe = std::path::PathBuf::from(root.as_ref());
+    let mut safe = std::path::PathBuf::from(root);
     for segment in path.split('/').filter(|s| !s.is_empty()) {
         if segment == ".." || segment.contains('\\') {
             return web_not_found(vm, &[]);
@@ -1186,7 +1179,7 @@ fn static_handler(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         Ok(path) => path,
         Err(_) => return web_not_found(vm, &[]),
     };
-    if !safe.starts_with(std::path::Path::new(root.as_ref())) {
+    if !safe.starts_with(std::path::Path::new(root)) {
         return web_not_found(vm, &[]);
     }
     match std::fs::read(&safe) {

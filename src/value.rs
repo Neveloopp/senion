@@ -608,6 +608,8 @@ pub enum Value {
     Range(Rc<RangeValue>),
     Closure(Rc<Closure>),
     Native(Rc<NativeFn>),
+    /// A native function with captured state, such as `web.static(root)`.
+    NativeClosure(Rc<NativeClosure>),
     Iter(Rc<RefCell<IterState>>),
 }
 
@@ -683,6 +685,14 @@ pub struct Closure {
 pub struct NativeFn {
     pub name: &'static str,
     pub func: fn(&mut crate::vm::Vm, &[Value]) -> VResult<Value>,
+}
+
+/// Native function with a captured value. Unlike a plain `NativeFn`, this can
+/// carry configuration (a static root, a prefix, ...) without global state.
+pub struct NativeClosure {
+    pub name: &'static str,
+    pub func: fn(&mut crate::vm::Vm, &[Value], &Value) -> VResult<Value>,
+    pub state: Value,
 }
 
 pub enum IterState {
@@ -798,6 +808,14 @@ impl Value {
         Value::Native(Rc::new(NativeFn { name, func }))
     }
 
+    pub fn native_closure(
+        name: &'static str,
+        func: fn(&mut crate::vm::Vm, &[Value], &Value) -> VResult<Value>,
+        state: Value,
+    ) -> Value {
+        Value::NativeClosure(Rc::new(NativeClosure { name, func, state }))
+    }
+
     pub fn list(items: Vec<Value>) -> Value {
         Value::List(Rc::new(RefCell::new(items)))
     }
@@ -821,7 +839,7 @@ impl Value {
             Value::List(_) => "list",
             Value::Map(_) => "map",
             Value::Range(_) => "range",
-            Value::Closure(_) | Value::Native(_) => "fn",
+            Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_) => "fn",
             Value::Iter(_) => "iterator",
         }
     }
@@ -931,6 +949,7 @@ impl Value {
             }
             Value::Closure(c) => format!("<fn {}>", c.proto.name),
             Value::Native(n) => format!("<native {}>", n.name),
+            Value::NativeClosure(n) => format!("<native {}>", n.name),
             Value::Iter(_) => "<iterator>".into(),
         }
     }
@@ -986,6 +1005,7 @@ impl Value {
             }
             (Value::Closure(a), Value::Closure(b)) => Rc::ptr_eq(a, b),
             (Value::Native(a), Value::Native(b)) => a.name == b.name,
+            (Value::NativeClosure(a), Value::NativeClosure(b)) => Rc::ptr_eq(a, b),
             (Value::Iter(a), Value::Iter(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }

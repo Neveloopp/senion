@@ -608,6 +608,7 @@ ws.close(id, 1000)
 | --- | --- |
 | `web.serve(puerto, handler, opciones?)` | Servidor HTTP. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). |
 | `web.serve_static(puerto, raíz, opciones?)` | Sirve archivos estáticos con `index.html`. |
+| `web.static(raíz)` | Devuelve un handler de archivos estáticos con la raíz capturada; se puede llamar desde otro handler. |
 | `web.text(cuerpo, estado?, content_type?)` | Respuesta de texto. |
 | `web.bytes(bytes, estado?, content_type?)` | Respuesta binaria; `application/octet-stream` por defecto. |
 | `web.html(cuerpo, estado?)` | Respuesta HTML. |
@@ -661,6 +662,18 @@ web.serve(8080, fn(req)
 
     return web.not_found()
 end, {host: "127.0.0.1", log: true})
+```
+
+`web.static(raíz)` permite componer estáticos con rutas propias en el mismo servidor, sin estado global: el handler guarda su raíz y devuelve 404 si el archivo no existe, de modo que sirve como último eslabón de una cadena de rutas.
+
+```senion
+archivos := web.static("./public")
+web.serve(8080, fn(req)
+    when req.path == "/api/saludo" then
+        return web.json({saludo: "hola"})
+    end
+    return archivos(req)
+end)
 ```
 
 `web.match` soporta `:param` y `*` (el resto de la ruta en `params.rest`). Las conexiones se leen en hilos de trabajo, pero los handlers se ejecutan de uno en uno en la VM. `web.serve_static` conserva los bytes originales de los archivos, incluidas imágenes y otros binarios. No hay HTTPS ni WebSockets; para producción usa un proxy inverso.

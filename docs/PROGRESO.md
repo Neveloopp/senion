@@ -74,7 +74,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-07 | — | pendiente | | — | enteros grandes |
 | L-08 | — | completado | (commit L-08) | `tests/core.test.sen` | `attempt` devuelve `error_info` estructurado |
 | L-09 | — | justificado | | `docs/arquitectura.md` | sin concurrencia (decisión de diseño) |
-| L-10 | — | pendiente | | — | estáticos componibles (requiere estado en `Native`) |
+| L-10 | — | completado | (commit L-10) | `tools/test_http.py` | `web.static` con estado en `NativeClosure` |
 | L-11 | — | pendiente | | — | keep-alive/servidor TLS |
 | P-01 | — | completado | beta.5 | `tools/bench.py` | mapa híbrido |
 | P-02 | — | completado | (commit P-02/P-03) | `tools/bench.py` | cierres rápidos |
@@ -137,4 +137,5 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - L-04: `format` (y `text.format`) rellena `{}`, `{0}` y `{nombre}` con `Value::to_text`, exactamente la misma conversión que la interpolación. Prueba en `tests/core.test.sen`.
 - L-08: `attempt` añade `error_info` con `kind`, `message`, `file`, `line` y `trace` estructurados, sin romper `error` textual. También se corrigió `return a op b`, que devolvía el error sin posición ni traza. Prueba en `tests/core.test.sen`.
 - L-03: nuevo espacio `regex` (`is_match`, `find`, `find_all`, `captures`, `replace`, `replace_first`, `split`) con el crate `regex` (tiempo lineal, sin backtracking). Pruebas en `tests/text.test.sen`.
+- L-10: nuevo `Value::NativeClosure` (función nativa con estado capturado) y `web.static(raíz)`, que devuelve un handler de estáticos componible con rutas API. `web.serve_static` ya no guarda la raíz en variables globales `%static`. Prueba en `tools/test_http.py`.
 - L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`.

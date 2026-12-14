@@ -102,7 +102,7 @@ pub fn map_arg(args: &[Value], index: usize, name: &str) -> VResult<Rc<RefCell<M
 
 pub fn function_arg(args: &[Value], index: usize, name: &str) -> VResult<Value> {
     match args.get(index) {
-        Some(value @ (Value::Closure(_) | Value::Native(_))) => Ok(value.clone()),
+        Some(value @ (Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_))) => Ok(value.clone()),
         _ => Err(RuntimeError::new(format!(
             "{name}: argument {} must be a function",
             index + 1

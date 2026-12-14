@@ -249,7 +249,7 @@ fn b_panic(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 
 fn b_attempt(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "attempt")?;
-    let function = if matches!(args[0], Value::Closure(_) | Value::Native(_)) {
+    let function = if matches!(args[0], Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)) {
         args[0].clone()
     } else {
         return Err(RuntimeError::new(
@@ -340,7 +340,7 @@ fn b_sleep(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_test(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "test")?;
     let name = text_arg(args, 0, "test")?;
-    let function = if matches!(args[1], Value::Closure(_) | Value::Native(_)) {
+    let function = if matches!(args[1], Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)) {
         args[1].clone()
     } else {
         return Err(RuntimeError::new(
