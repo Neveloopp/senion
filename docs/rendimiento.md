@@ -35,7 +35,7 @@ La memoria se lee con `SENION_MEMORY_REPORT=1`, que imprime el pico de RSS (`VmH
 
 ## Medición de referencia
 
-Del 2026-12-13, Linux x86_64, binario musl `release` de la versión `1.0.0-beta.5`:
+Del 2026-12-13, Linux x86_64, binario musl `release` de la versión `1.0.0-beta.6`:
 
 | Prueba | Senion | CPython 3.13.18 | Objetivo |
 | --- | ---: | ---: | --- |

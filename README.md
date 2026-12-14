@@ -65,7 +65,7 @@ El instalador descarga el binario de la release que corresponde a tu plataforma 
 ### Desde el zip de distribución
 
 ```bash
-unzip senion-1.0.0-beta.5.zip
+unzip senion-1.0.0-beta.6.zip
 cd senion
 ./install.sh
 sen doctor
@@ -223,7 +223,7 @@ El servidor HTTP acepta conexiones y lee peticiones en hilos de trabajo, pero ej
 
 ## Estado del proyecto
 
-Senion **1.0.0-beta.5** es una beta pública del lenguaje y su implementación de referencia. Todavía no se declara estable: queda el colector de ciclos formados solo por listas o mapas. Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). La release `v1.0.0-beta.5` está publicada con binarios para Linux, macOS, Windows y Termux, e `sen upgrade` verificado. Los objetivos de arranque y memoria se cumplen en Linux x86_64; el de velocidad se cumple **a nivel de script completo** (tiempo total de extremo a extremo), no en microbenchmarks ni en todos los casos. Los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
+Senion **1.0.0-beta.6** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). Los objetivos de arranque y memoria se cumplen en Linux x86_64; el de velocidad se cumple **a nivel de script completo** (tiempo total de extremo a extremo), no en microbenchmarks ni en todos los casos. Los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
 
 - código fuente `.sen` en texto; sin `.senc`, cachés ni formatos binarios propios;
 - compilación a bytecode en memoria y ejecución directa con `sen run` o `sen archivo.sen`;
@@ -236,7 +236,7 @@ El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el nú
 
 ## English
 
-**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.5`, not a stable release.
+**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.6`, not a stable release.
 
 ```bash
 git clone https://github.com/Neveloopp/senion.git

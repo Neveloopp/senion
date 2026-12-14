@@ -9,10 +9,25 @@ Sexta beta pública. Atiende la auditoría dura de beta.5. **No es estable** mie
 ### Corregido
 
 - **B-01 (crítico):** el colector de ciclos corría dentro de funciones nativas (`map`, `filter`, `reduce`, `sort_by`) que retienen el resultado en locales de Rust invisibles a las raíces, y vaciaba ámbitos de cierres vivos (`undefined name`). Ahora la recolección y la liberación de ámbitos se suspenden mientras hay una nativa activa (`native_depth`). Se eliminó `release_scope`, que recorría todo el entorno global por cada marco (coste cuadrático e incompleto). Prueba: `tools/test_gc.py` (1000/5000/20000 cierres vivos en `map`, `filter`, `reduce`, `sort_by`, listas, mapas y argumentos).
+- **B-02:** el servidor estático devolvía el texto `not found` como 200 al bloquear un recorrido de ruta; ahora responde 404.
+- **B-03:** las peticiones `Transfer-Encoding: chunked` llegaban con el cuerpo vacío y sin error; ahora se decodifican.
+- **B-04:** un archivo con BOM UTF-8 (Notepad) fallaba con `unexpected character`; el lexer lo ignora.
+- **B-06 / S-04:** `Content-Length` inválido o duplicado, y `Content-Length` junto con `Transfer-Encoding`, ahora responden 400 (antes se elegía el último o el primero: riesgo de request smuggling).
+- **B-07:** el target en forma absoluta (`GET http://host/path`) llegaba entero a `req.path`; ahora se reduce a la ruta.
+- **B-12:** el límite de recursión sube de 700 a 2000 niveles, con el mismo error limpio.
+- **S-05:** `web.serve_static` ya no sirve archivos alcanzados por symlinks fuera de la raíz.
+- **S-07:** `NO_PROXY=*` desactiva el proxy en `fetch`.
+- **S-08:** el plazo de `fetch` ahora cubre también la lectura del cuerpo (un servidor que gotea bytes ya no mantiene la petición viva).
+- **S-09:** las respuestas de `fetch` mayores de 8 MiB ya no duplican el pico de memoria en `body`.
 
 ### Cambiado
 
 - El código con muchos cierres es ~2× más rápido (200.000 cierres transitorios: de ~1,8 s a ~0,85 s) y sigue liberando memoria (~2 MB).
+- Los commits y las notas de release usan saltos de línea reales (D-03).
+
+### Documentación
+
+- [`docs/PROGRESO.md`](PROGRESO.md) es la lista viva y honesta de hallazgos abiertos, con su estado y evidencia (D-01, D-02).
 
 ## [1.0.0-beta.5] — 2026-12-13
 

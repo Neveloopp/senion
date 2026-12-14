@@ -80,10 +80,10 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | P-02 | — | en curso | | `tools/bench.py` | cierres 2,2× más lentos |
 | P-03 | — | en curso | | `tools/bench.py` | bucle en función 4,3× Python |
 | P-04 | — | en curso | | `tools/bench.py` | gate de rendimiento por perfil |
-| D-01 | — | pendiente | | CHANGELOG | B-01 en pendientes |
-| D-02 | — | pendiente | | CHANGELOG | corregir la afirmación |
-| D-03 | — | pendiente | | — | `\n` en commits |
-| D-04 | — | pendiente | | tests | cubrir cierres en nativas |
+| D-01 | — | completado | (commit D) | CHANGELOG + PROGRESO.md | lista viva de abiertos |
+| D-02 | — | completado | (commit D) | CHANGELOG | afirmación corregida |
+| D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
+| D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
 | G-FUZZ | Puerta | pendiente | | — | fuzzing |
 | G-UNSAFE | Puerta | pendiente | | — | unsafe/audit/deny |
 | G-LOCK | Puerta | pendiente | | — | lockfile + firma |
@@ -105,3 +105,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - S-07: `NO_PROXY=*` desactiva el proxy en `fetch`. Prueba en `tools/test_fetch.py` (proxy roto + `NO_PROXY=*`).
 - B-12: límite de recursión de 700 a 2000; error limpio por encima. Prueba en `tests/core.test.sen`.
 - S-08/S-09: el plazo de `fetch` cubre el cuerpo (lectura por bloques con comprobación) y los cuerpos >8 MiB ya no duplican memoria en `body`.
+- D-01/D-02/D-04: `docs/PROGRESO.md` pasa a ser la lista viva de abiertos; el CHANGELOG ya no oculta B-01 y `tools/test_gc.py` cubre los cierres dentro de nativas. D-03: todos los commits a partir de B-01 usan `git commit -F` con saltos reales.
