@@ -121,6 +121,20 @@ def stop(process):
             process.wait(timeout=3)
 
 
+def raw_status(host, port, target):
+    with socket.create_connection((host, port), timeout=5) as sock:
+        sock.sendall(
+            f"GET {target} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode()
+        )
+        data = b""
+        while True:
+            chunk = sock.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    return int(data.split(b" ", 2)[1])
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit("usage: tools/test_http.py /path/to/sen")
@@ -163,6 +177,9 @@ def main():
                 sys.stdout.write(result.stdout)
                 sys.stderr.write(result.stderr)
                 raise SystemExit(result.returncode)
+            assert raw_status("127.0.0.1", static_port, "/x.bin") == 200
+            assert raw_status("127.0.0.1", static_port, "/../secret.txt") == 404
+            assert raw_status("127.0.0.1", static_port, "/nope.bin") == 404
         finally:
             stop(server)
             stop(static)

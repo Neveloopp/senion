@@ -45,7 +45,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | ID | Sev. | Estado | Commit | Prueba | Notas |
 | --- | --- | --- | --- | --- | --- |
 | B-01 | Crítico | completado | (commit B-01) | `tools/test_gc.py`, `tests/cycles.test.sen` | Recolección suspendida mientras hay nativas activas; `release_scope` eliminado (era cuadrático e incompleto); 1000/5000/20000 cierres vivos correctos |
-| B-02 | Media | completado | | `tools/test_http.py` | 404 en recorrido de ruta |
+| B-02 | Media | completado | (commit B-02) | `tools/test_http.py` | 404 en recorrido de ruta |
 | B-03 | Media | completado | | `tools/test_http.py` | chunked de entrada |
 | B-04 | Media | completado | | `tests/core.test.sen` | BOM UTF-8 |
 | B-05 | Media | justificado | | docs | for/while: documentado por diseño |
@@ -96,3 +96,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 
 - (fecha) Arranque: creado este archivo con las instrucciones permanentes.
 - B-01: reproducido `map(range(1000), i -> make_adder(i))` → `undefined name n`. Causa: el colector corría dentro de nativas (`map`/`filter`/`reduce`) que retenían el resultado en locales Rust invisibles a las raíces. Arreglo: `native_depth` suspende el colector y la liberación de ámbitos mientras hay una nativa activa; se eliminó `release_scope` (recorría todo el global por marco: coste cuadrático e incompleto) y la recolección es periódica. Prueba: `tools/test_gc.py` (1000/5000/20000, `map`/`filter`/`reduce`/`sort_by`/listas/mapas/argumentos). Efecto lateral: 200k cierres transitorios bajan de ~1,8 s a ~0,85 s y siguen en ~2 MB.
+- B-02: el handler estático devolvía el texto `not found` (200). Ahora 404. Prueba en `tools/test_http.py` con petición cruda `GET /../secret.txt`.

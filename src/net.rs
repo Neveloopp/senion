@@ -1148,19 +1148,19 @@ fn static_handler(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         .find(|(k, _)| k.starts_with("%static"))
         .map(|(k, _)| k.clone());
     let Some(root_key) = root_key else {
-        return Ok(Value::text("not found"));
+        return web_not_found(vm, &[]);
     };
     let root = vm.root.borrow().vars.get(&root_key).cloned();
     let Some(Value::Map(root)) = root else {
-        return Ok(Value::text("not found"));
+        return web_not_found(vm, &[]);
     };
     let Some(Value::Text(root)) = root.borrow().get("root").cloned() else {
-        return Ok(Value::text("not found"));
+        return web_not_found(vm, &[]);
     };
     let mut safe = std::path::PathBuf::from(root.as_ref());
     for segment in path.split('/').filter(|s| !s.is_empty()) {
         if segment == ".." || segment.contains('\\') {
-            return Ok(Value::text("not found"));
+            return web_not_found(vm, &[]);
         }
         safe.push(percent_decode(segment, false));
     }
