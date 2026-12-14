@@ -1,0 +1,17 @@
+# Configuración de cargo-deny para Senion.
+#
+# La CI ejecuta `cargo deny check advisories bans sources` (las licencias se
+# revisan a mano). `multiple-versions` avisa y las wildcards de dependencias se
+# rechazan.
+
+[advisories]
+ignore = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

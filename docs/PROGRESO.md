@@ -85,7 +85,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
 | G-FUZZ | Puerta | pendiente | | — | fuzzing |
-| G-UNSAFE | Puerta | pendiente | | — | unsafe/audit/deny |
+| G-UNSAFE | Puerta | completado | (commit G-UNSAFE) | CI `audit` | 0 `unsafe`, cargo-deny |
 | G-LOCK | Puerta | pendiente | | — | lockfile + firma |
 | G-ESTAB | Puerta | pendiente | | — | política de estabilidad |
 | G-ESPEC | Puerta | pendiente | | — | especificación + conformidad |
@@ -109,3 +109,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - P-02/P-03: raíces completas del colector (todos los marcos activos) + umbral 4096. 200k cierres ~0,54 s (antes ~1,8 s), 200k contextos ~0,7 s (antes ~2,1 s); bucle en función 2,4× Python. Perfil y gate en `tools/bench.py`.
 - S-06: los temporales de `http.*` van en un directorio 0700 que se borra al terminar. Test Rust `http_temp_dir_is_private`.
 - L-01: operadores bit a bit `| ^ & << >> ~` y sus asignaciones compuestas, con precedencia de Python. Prueba en `tests/core.test.sen`.
+- G-UNSAFE: job `audit` en CI (0 `unsafe` en `src/`, `cargo deny check advisories bans sources` con `deny.toml`).

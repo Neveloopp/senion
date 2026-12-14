@@ -48,7 +48,7 @@ examples: check
 dist:
 	rm -rf dist/stage
 	mkdir -p dist/stage/senion
-	cp README.md LICENSE NOTICE CONTRIBUTING.md CHANGELOG.md SECURITY.md Cargo.toml Cargo.lock install.sh install.ps1 Makefile .gitignore dist/stage/senion/
+	cp README.md LICENSE NOTICE CONTRIBUTING.md CHANGELOG.md SECURITY.md Cargo.toml Cargo.lock install.sh install.ps1 Makefile .gitignore deny.toml dist/stage/senion/
 	cp -R src tests tools examples docs assets dist/stage/senion/
 	cp -R .github dist/stage/senion/
 	if command -v zip >/dev/null 2>&1; then \

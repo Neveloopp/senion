@@ -52,6 +52,27 @@ jobs:
           ./install.ps1
           & "$dest/sen.exe" version
 
+  audit:
+    name: Security audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: No unsafe code
+        run: |
+          if grep -rn --include='*.rs' '\bunsafe\b' src; then
+            echo "unsafe code found in src/"; exit 1
+          fi
+
+      - name: cargo-deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          arguments: check advisories bans sources
+
   language:
     name: Language suite
     runs-on: ubuntu-latest

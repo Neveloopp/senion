@@ -788,7 +788,7 @@ impl Vm {
                                 self.active_envs.pop();
                             }
                             // Block scopes are left to the cycle collector;
-                            // clearing them here would be unsafe while a
+                            // clearing them here is not sound while a
                             // native holds the closures that capture them.
                             self.note_cycle_work(2);
                             env = parent;
