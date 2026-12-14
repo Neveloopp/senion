@@ -608,6 +608,17 @@ fn request_bytes_impl(
     perform_request(vm, method, url, opts, override_body, ResponseKind::Bytes)
 }
 
+/// Create a directory that only the current user can access (0700 on Unix).
+fn private_dir(path: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 fn perform_request(
     vm: &mut Vm,
     method: &str,
@@ -649,14 +660,21 @@ fn perform_request(
     };
 
     let token = vm.random_u64();
-    let base = std::env::temp_dir().join(format!("senion-http-{}-{token}", std::process::id()));
-    let header_path = base.with_extension("headers");
+    // A private 0700 directory keeps curl's own temporary files (headers and
+    // body) away from other users even though curl creates them 0644.
+    let dir = std::env::temp_dir().join(format!("senion-http-{}-{token}", std::process::id()));
+    private_dir(&dir).map_err(|error| {
+        RuntimeError::new(format!(
+            "http: could not create a private temp dir: {error}"
+        ))
+    })?;
+    let header_path = dir.join("headers");
     let capture = !matches!(kind, ResponseKind::File(_));
     let body_path = match &kind {
         ResponseKind::File(path) => path.clone(),
-        _ => base.with_extension("body"),
+        _ => dir.join("body"),
     };
-    let config_path = base.with_extension("curlrc");
+    let config_path = dir.join("curlrc");
 
     // URL and headers may contain tokens. Put them in a private config file
     // instead of command-line arguments so `ps` cannot read them.
@@ -731,7 +749,7 @@ fn perform_request(
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            let _ = std::fs::remove_file(&config_path);
+            let _ = std::fs::remove_dir_all(&dir);
             return Err(RuntimeError::new(format!(
                 "could not run `curl` ({error}); install curl or put it on PATH to use http.*"
             )));
@@ -756,11 +774,7 @@ fn perform_request(
     let response_headers = std::fs::read(&header_path)
         .map(|bytes| parse_headers(&String::from_utf8_lossy(&bytes)))
         .unwrap_or_default();
-    let _ = std::fs::remove_file(&header_path);
-    if capture {
-        let _ = std::fs::remove_file(&body_path);
-    }
-    let _ = std::fs::remove_file(&config_path);
+    let _ = std::fs::remove_dir_all(&dir);
 
     if !output.status.success() {
         if !capture {
@@ -1910,6 +1924,18 @@ mod tests {
     #[test]
     fn curl_config_quotes_values() {
         assert_eq!(curl_quote("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn http_temp_dir_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("senion-perm-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        private_dir(&dir).unwrap();
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
