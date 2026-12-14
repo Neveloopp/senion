@@ -48,17 +48,17 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-02 | Media | completado | (commit B-02) | `tools/test_http.py` | 404 en recorrido de ruta |
 | B-03 | Media | completado | (commit B-03) | `tools/test_http.py` | chunked de entrada |
 | B-04 | Media | completado | (commit B-04) | `src/lexer.rs` | BOM UTF-8 |
-| B-05 | Media | justificado | | docs | for/while: documentado por diseño |
+| B-05 | Media | justificado | | `docs/especificacion.md` | `for` por iteración vs `while` compartido (diseño, documentado) |
 | B-06 | Baja | completado | (commit B-06/S-04) | `tools/test_http.py` | Content-Length negativo → 400 |
 | B-07 | Baja | completado | (commit B-07) | `tools/test_http.py` | URL absoluta en la petición |
-| B-08 | Baja | justificado | | docs | escapes desconocidos literales |
-| B-09 | Baja | completado | | `tests/core.test.sen` | `x := 1; x := 2` avisa/error |
-| B-10 | Baja | pendiente | | — | E/S bloqueante (decisión de diseño) |
-| B-11 | Baja | completado | | `tools/test_fetch.py` | Set-Cookie múltiple |
+| B-08 | Baja | justificado | | `docs/lenguaje.md` | escapes desconocidos literales (diseño, documentado) |
+| B-09 | Baja | justificado | | `docs/especificacion.md` | `:=` redefine el nombre (diseño, documentado) |
+| B-10 | Baja | justificado | | `docs/arquitectura.md` | E/S bloqueante sin concurrencia (diseño) |
+| B-11 | Baja | pendiente | | — | Set-Cookie múltiple: requiere cabeceras con lista de valores |
 | B-12 | Baja | completado | (commit B-12) | `tests/core.test.sen` | profundidad de recursión |
-| S-01 | Media | pendiente | | — | lockfile/verificación de paquetes |
-| S-02 | Media | pendiente | | — | firma de releases |
-| S-03 | Media | justificado | | docs | proveedor TLS (decisión) |
+| S-01 | Media | pendiente | | — | lockfile/verificación de paquetes (plan abajo) |
+| S-02 | Media | bloqueado | | — | firma de releases: requiere una clave que aporte el usuario |
+| S-03 | Media | justificado | | `docs/arquitectura.md` | proveedor TLS puro fijado (decisión, documentada) |
 | S-04 | Media | completado | (commit B-06/S-04) | `tools/test_http.py` | request smuggling |
 | S-05 | Baja | completado | (commit S-05) | `tools/test_http.py` | symlinks en estáticos |
 | S-06 | Baja | completado | (commit S-06) | `src/net.rs` | temporales de `http.*` |
@@ -66,15 +66,15 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-08 | Baja | completado | (commit S-08/S-09) | `tools/test_fetch.py` | plazo cubre el cuerpo |
 | S-09 | Baja | completado | (commit S-08/S-09) | (medido) | cuerpos grandes sin doble copia |
 | L-01 | — | completado | (commit L-01) | `tests/core.test.sen` | operadores bit a bit |
-| L-02 | — | pendiente | | — | time.format/zona |
-| L-03 | — | pendiente | | — | regex |
-| L-04 | — | pendiente | | — | format/interpolación |
-| L-05 | — | pendiente | | — | export/espacios de nombres |
-| L-06 | — | pendiente | | — | `?.()` |
+| L-02 | — | pendiente | | — | `time.format`/`time.parse` con zona horaria |
+| L-03 | — | pendiente | | — | expresiones regulares |
+| L-04 | — | pendiente | | — | `format`/interpolación consistente |
+| L-05 | — | pendiente | | — | `export`/espacios de nombres por archivo |
+| L-06 | — | pendiente | | — | `?.()` (llamada opcional) |
 | L-07 | — | pendiente | | — | enteros grandes |
 | L-08 | — | pendiente | | — | errores estructurados |
-| L-09 | — | justificado | | docs | sin concurrencia (decisión) |
-| L-10 | — | pendiente | | — | estáticos componibles |
+| L-09 | — | justificado | | `docs/arquitectura.md` | sin concurrencia (decisión de diseño) |
+| L-10 | — | pendiente | | — | estáticos componibles (requiere estado en `Native`) |
 | L-11 | — | pendiente | | — | keep-alive/servidor TLS |
 | P-01 | — | completado | beta.5 | `tools/bench.py` | mapa híbrido |
 | P-02 | — | completado | (commit P-02/P-03) | `tools/bench.py` | cierres rápidos |
@@ -84,13 +84,34 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | D-02 | — | completado | (commit D) | CHANGELOG | afirmación corregida |
 | D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
-| G-FUZZ | Puerta | pendiente | | — | fuzzing |
+| G-FUZZ | Puerta | parcial | (commit G-FUZZ) | `tools/fuzz_smoke.py` | humo en CI; cargo-fuzz real pendiente |
 | G-UNSAFE | Puerta | completado | (commit G-UNSAFE) | CI `audit` | 0 `unsafe`, cargo-deny |
-| G-LOCK | Puerta | pendiente | | — | lockfile + firma |
-| G-ESTAB | Puerta | pendiente | | — | política de estabilidad |
-| G-ESPEC | Puerta | pendiente | | — | especificación + conformidad |
-| G-PERF | Puerta | pendiente | | — | gate de rendimiento |
+| G-LOCK | Puerta | bloqueado | | — | depende de S-01 y S-02 |
+| G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
+| G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
+| G-PERF | Puerta | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
 | G-RELEASE | Puerta | pendiente | | — | release verificada |
+
+## Justificaciones y plan (pendiente de aprobación del usuario)
+
+Las siguientes filas **no** están completadas. Se documenta el motivo y el plan; según la Regla 4, una justificación de diseño necesita la aprobación del usuario.
+
+**Decisiones de diseño (justificadas, pendiente de aprobación):**
+
+- **B-05** (`for` por iteración, `while` compartido): es la semántica de Python y está descrita en [`especificacion.md`](especificacion.md). Unificar `while` rompería programas existentes. Se mantiene y se documenta.
+- **B-08** (escapes desconocidos literales): conservar `\q` tal cual evita romper rutas de Windows (`C:\ruta`). Se mantiene; los escapes conocidos están documentados en [`lenguaje.md`](lenguaje.md).
+- **B-09** (`x := x` redefine): `:=` define o reemplaza un nombre. Un error rompería patrones válidos como `when c then x := 1 otherwise x := 2 end`. Se documenta en [`especificacion.md`](especificacion.md).
+- **B-10 / L-09** (E/S bloqueante, sin concurrencia): el lenguaje es de un solo hilo por diseño (ver `arquitectura.md#concurrencia`). Un bot con WebSocket + HTTP simultáneos necesita un modelo de concurrencia que no es un parche puntual.
+- **S-03** (proveedor TLS): `rustls` con `rustls-rustcrypto` puro evita C/`ring` y permite compilar sin toolchain de C; se fija la versión. Riesgo aceptado y documentado mientras el proyecto esté en beta.
+
+**Pendientes con plan concreto:**
+
+- **S-01 (lockfile de paquetes):** añadir `senion.lock` con el commit SHA de cada dependencia; `sen add` lo escribe y `sen install` lo verifica (falla si el SHA no coincide).
+- **S-02 / G-LOCK (firma de releases):** bloqueado: hace falta una clave de firma que debe aportar el usuario (minisign/cosign). Plan: firmar `SHA256SUMS` y publicar la clave en el repositorio.
+- **B-11 (Set-Cookie múltiple):** requiere que las cabeceras de respuesta puedan llevar una lista de valores por nombre; cambio de API de `fetch`.
+- **L-02, L-03, L-04, L-06, L-07, L-08, L-10, L-11:** funcionalidad nueva (fechas con zona, regex, `format`, llamada opcional, enteros grandes, errores estructurados, estáticos componibles, keep-alive/TLS de servidor).
+- **L-05 (módulos con espacios de nombres):** cambio de lenguaje grande; `use` es inclusión textual.
+- **G-FUZZ:** `tools/fuzz_smoke.py` cubre el humo en CI; falta `cargo-fuzz`/AFL real con corpus.
 
 ## Registro
 
@@ -110,3 +131,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - S-06: los temporales de `http.*` van en un directorio 0700 que se borra al terminar. Test Rust `http_temp_dir_is_private`.
 - L-01: operadores bit a bit `| ^ & << >> ~` y sus asignaciones compuestas, con precedencia de Python. Prueba en `tests/core.test.sen`.
 - G-UNSAFE: job `audit` en CI (0 `unsafe` en `src/`, `cargo deny check advisories bans sources` con `deny.toml`).
+- G-FUZZ/G-ESTAB/G-ESPEC: `tools/fuzz_smoke.py` (300 entradas aleatorias sin pánico ni caída) en CI; `docs/estabilidad.md` y `docs/especificacion.md` (EBNF + semántica).
