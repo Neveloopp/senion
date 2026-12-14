@@ -393,6 +393,8 @@ Espacio `time`:
 | `time.monotonic_ms()` | Reloj monótono para medir duraciones. |
 | `time.sleep(ms)` | Pausa en milisegundos. |
 | `time.iso(ms?)` | Fecha UTC ISO 8601 (`YYYY-MM-DDTHH:MM:SSZ`). |
+| `time.format(ms?, formato?, zona?)` | Formatea con patrones tipo `strftime`; por defecto ISO 8601. |
+| `time.parse(texto, formato?, zona?)` | Devuelve milisegundos Unix; acepta ISO 8601 o un formato explícito. |
 | `time.date(ms?)` | Fecha UTC (`YYYY-MM-DD`). |
 | `time.parts(ms?)` | Mapa con año, mes, día, hora, minuto, segundo, milisegundos, día de semana y timestamp. |
 | `time.weekday(ms?)` | Día de la semana: 0 = domingo. |
@@ -406,6 +408,21 @@ echo(time.parts().year)
 sleep(100)
 echo(time.monotonic_ms() - inicio)
 ```
+
+### Formato y zonas horarias
+
+`time.format` y `time.parse` aceptan una zona: un nombre IANA (`"Europe/Madrid"`, `"America/New_York"`), `"UTC"` o un desplazamiento fijo (`"+02:00"`, `"-0500"`, `"+02"`). Sin zona se usa UTC. Los patrones son los de `strftime`: `%Y`, `%m`, `%d`, `%H`, `%M`, `%S`, `%z` (desplazamiento), `%F`, `%T`, entre otros.
+
+```senion
+ms := 1710057600000     # 2024-03-10 08:00 UTC
+echo(time.format(ms, "%Y-%m-%d %H:%M %z", "America/New_York"))
+# 2024-03-10 04:00 -0400 (ya en horario de verano)
+echo(time.format(0, "%F %T", "+02:00"))     # 1970-01-01 02:00:00
+echo(time.parse("2024-03-10 04:00:00", "%F %T", "America/New_York") == ms)  # true
+echo(time.parse("2024-03-10T08:00:00Z"))    # 1710057600000
+```
+
+Con zona y sin formato explícito, `time.format` añade el desplazamiento (`...T04:00:00-04:00`). Si el formato contiene `%z`, `time.parse` usa el desplazamiento del propio texto. Una hora local inexistente por el cambio de horario es un error; una hora repetida se resuelve al instante más temprano.
 
 ## Aleatoriedad
 

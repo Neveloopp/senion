@@ -66,7 +66,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-08 | Baja | completado | (commit S-08/S-09) | `tools/test_fetch.py` | plazo cubre el cuerpo |
 | S-09 | Baja | completado | (commit S-08/S-09) | (medido) | cuerpos grandes sin doble copia |
 | L-01 | — | completado | (commit L-01) | `tests/core.test.sen` | operadores bit a bit |
-| L-02 | — | pendiente | | — | `time.format`/`time.parse` con zona horaria |
+| L-02 | — | completado | (commit L-02) | `tests/core.test.sen` | zonas IANA y desplazamientos fijos |
 | L-03 | — | completado | (commit L-03) | `tests/text.test.sen` | espacio `regex` con motor lineal |
 | L-04 | — | completado | (commit L-04) | `tests/core.test.sen` | `format` usa la misma conversión que la interpolación |
 | L-05 | — | pendiente | | — | `export`/espacios de nombres por archivo |
@@ -137,3 +137,4 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - L-04: `format` (y `text.format`) rellena `{}`, `{0}` y `{nombre}` con `Value::to_text`, exactamente la misma conversión que la interpolación. Prueba en `tests/core.test.sen`.
 - L-08: `attempt` añade `error_info` con `kind`, `message`, `file`, `line` y `trace` estructurados, sin romper `error` textual. También se corrigió `return a op b`, que devolvía el error sin posición ni traza. Prueba en `tests/core.test.sen`.
 - L-03: nuevo espacio `regex` (`is_match`, `find`, `find_all`, `captures`, `replace`, `replace_first`, `split`) con el crate `regex` (tiempo lineal, sin backtracking). Pruebas en `tests/text.test.sen`.
+- L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`.

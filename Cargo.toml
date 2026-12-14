@@ -20,6 +20,8 @@ path = "src/lib.rs"
 
 [dependencies]
 base64 = "=0.22.1"
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+chrono-tz = "0.10.4"
 ed25519-dalek = "=3.0.0"
 getrandom = "=0.4.4"
 hmac = "=0.13.0"

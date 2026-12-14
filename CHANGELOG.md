@@ -15,6 +15,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 - **L-04:** `format`/`text.format` con `{}`, `{0}` y `{nombre}`, usando la misma conversión que la interpolación.
 - **L-08:** `attempt` devuelve `error_info` estructurado (`kind`, `message`, `file`, `line`, `trace`); los errores de `return a op b` conservan posición y traza.
 - **L-03:** espacio `regex` con coincidencias, capturas con nombre, reemplazos y división; motor de tiempo lineal del crate `regex`.
+- **L-02:** `time.format` y `time.parse` con patrones `strftime`, zonas IANA, UTC y desplazamientos fijos; cambios de horario (DST) comprobados.
 - `tools/test_gc.py`: estrés del colector con 1000/5000/20000 cierres vivos.
 - `tools/fuzz_smoke.py`: 300 entradas pseudoaleatorias a `sen check` sin pánico ni caída, en CI.
 - Job `audit` con `cargo deny` y comprobación de que no hay `unsafe` en `src/`.
