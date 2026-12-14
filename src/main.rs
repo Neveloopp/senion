@@ -25,7 +25,8 @@ Usage:
 Projects and GitHub packages:
   sen new <name>                   Create a new project
   sen init [name]                  Add senion.json to this directory
-  sen add <owner/repo[@ref]>       Install and record a GitHub package
+  sen add <owner/repo[@ref]> [--update]
+                                   Install and record a GitHub package
   sen install [--force]            Install recorded dependencies
   sen remove <name>                Remove a dependency
   sen list                         List dependencies
@@ -597,14 +598,21 @@ fn cmd_init(args: &[String]) -> Result<i32, String> {
 }
 
 fn cmd_add(args: &[String]) -> Result<i32, String> {
-    let Some(spec) = args.first() else {
+    let update = args
+        .iter()
+        .any(|arg| matches!(arg.as_str(), "--update" | "-u"));
+    let specs: Vec<&String> = args
+        .iter()
+        .filter(|arg| !matches!(arg.as_str(), "--update" | "-u"))
+        .collect();
+    let Some(spec) = specs.first() else {
         return usage("sen add needs a package, for example: sen add owner/repo");
     };
-    if args.len() > 1 {
+    if specs.len() > 1 {
         return usage("sen add accepts one package at a time");
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let package = pkg::add(&cwd, spec)?;
+    let package = pkg::add(&cwd, spec, update)?;
     println!(
         "Added {} ({}). Use: use \"{}\"",
         package.name, package.repo, package.name

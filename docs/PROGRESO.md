@@ -56,7 +56,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-10 | Baja | justificado | | `docs/arquitectura.md` | E/S bloqueante sin concurrencia (diseño) |
 | B-11 | Baja | completado | (commit B-11) | `tools/test_fetch.py` | `header_values` y `cookies` |
 | B-12 | Baja | completado | (commit B-12) | `tests/core.test.sen` | profundidad de recursión |
-| S-01 | Media | pendiente | | — | lockfile/verificación de paquetes (plan abajo) |
+| S-01 | Media | completado | (commit S-01) | `src/pkg.rs` tests | `senion.lock` con commit fijado |
 | S-02 | Media | bloqueado | | — | firma de releases: requiere una clave que aporte el usuario |
 | S-03 | Media | justificado | | `docs/arquitectura.md` | proveedor TLS puro fijado (decisión, documentada) |
 | S-04 | Media | completado | (commit B-06/S-04) | `tools/test_http.py` | request smuggling |
@@ -86,7 +86,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
 | G-FUZZ | Puerta | parcial | (commit G-FUZZ) | `tools/fuzz_smoke.py` | humo en CI; cargo-fuzz real pendiente |
 | G-UNSAFE | Puerta | completado | (commit G-UNSAFE) | CI `audit` | 0 `unsafe`, cargo-deny |
-| G-LOCK | Puerta | bloqueado | | — | depende de S-01 y S-02 |
+| G-LOCK | Puerta | bloqueado | | — | firma (S-02): falta la clave |
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
 | G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
 | G-PERF | Puerta | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
@@ -106,7 +106,6 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 
 **Pendientes con plan concreto:**
 
-- **S-01 (lockfile de paquetes):** añadir `senion.lock` con el commit SHA de cada dependencia; `sen add` lo escribe y `sen install` lo verifica (falla si el SHA no coincide).
 - **S-02 / G-LOCK (firma de releases):** bloqueado: hace falta una clave de firma que debe aportar el usuario (minisign/cosign). Plan: firmar `SHA256SUMS` y publicar la clave en el repositorio.
 - **L-02, L-03, L-04, L-06, L-07, L-08, L-10, L-11:** funcionalidad nueva (fechas con zona, regex, `format`, llamada opcional, enteros grandes, errores estructurados, estáticos componibles, keep-alive/TLS de servidor).
 - **L-05 (módulos con espacios de nombres):** cambio de lenguaje grande; `use` es inclusión textual.
@@ -132,3 +131,5 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - G-UNSAFE: job `audit` en CI (0 `unsafe` en `src/`, `cargo deny check advisories bans sources` con `deny.toml`).
 - G-FUZZ/G-ESTAB/G-ESPEC: `tools/fuzz_smoke.py` (300 entradas aleatorias sin pánico ni caída) en CI; `docs/estabilidad.md` y `docs/especificacion.md` (EBNF + semántica).
 - B-11: `fetch` devuelve `header_values` y `cookies`; un `Set-Cookie` repetido ya no se colapsa. Prueba en `tools/test_fetch.py`.
+- S-01: `senion.lock` fija el commit de cada dependencia; `sen add --update` re-pincha y `sen install` verifica. Pruebas Rust de pin, referencia movida y pin incorrecto.
+- B-11: `fetch` devuelve

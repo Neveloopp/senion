@@ -86,16 +86,17 @@ Formatos aceptados:
 | URL de GitHub | `sen add https://github.com/acme/saludos` |
 | Prefijos | `github:`, `gh:`, `git+` |
 
-`sen add` hace dos cosas:
+`sen add` hace tres cosas:
 
 1. Registra la dependencia en `senion.json` bajo `dependencies`.
 2. Clona el repositorio en `sen_modules/<repo>/` con `git clone --depth 1` y, si hay `@ref`, `--branch <ref>`.
+3. Anota el commit exacto en `senion.lock`.
 
 Salida típica:
 
 ```
   fetch saludos from github.com/acme/saludos@v1.0.0
-  ok  saludos installed in /home/ana/proyecto/sen_modules/saludos
+  ok  saludos 3f2c1ab9c4d5 installed in /home/ana/proyecto/sen_modules/saludos
 Added saludos (acme/saludos@v1.0.0). Use: use "saludos"
 ```
 
@@ -115,11 +116,32 @@ echo(saludar("Ana"))
 4. el `entry` declarado en `sen_modules/saludos/senion.json`;
 5. `sen_modules/saludos/main.sen`.
 
-## Dependencias directas
+## Reproducibilidad y `senion.lock`
 
-El gestor instala **solo las dependencias declaradas en el `senion.json` del proyecto**. No resuelve dependencias transitivas ni crea un lockfile. Si un paquete necesita otro, su README debe indicar los `sen add` adicionales, o el proyecto debe declararlos también.
+El gestor instala **solo las dependencias declaradas en el `senion.json` del proyecto**. No resuelve dependencias transitivas. Si un paquete necesita otro, su README debe indicar los `sen add` adicionales, o el proyecto debe declararlos también.
 
-Esto es intencional: mantiene el modelo simple y predecible. Para reproducibilidad, fija referencias (`@v1.2.3`) en lugar de ramas.
+La primera instalación de cada dependencia fija su commit en `senion.lock`:
+
+```json
+{
+  "packages": {
+    "saludos": {
+      "commit": "3f2c1ab9c4d5e6f708192a3b4c5d6e7f8091a2b3",
+      "repo": "acme/saludos"
+    }
+  },
+  "version": 1
+}
+```
+
+A partir de ahí, `sen install` clona la referencia del manifiesto y **falla si el commit no coincide** con el del lockfile. También falla si `sen_modules/<repo>/` está en otro commit. Esto protege contra una rama o etiqueta que se mueve a código distinto.
+
+- `sen install --force` vuelve a clonar, pero sigue exigiendo el commit fijado.
+- `sen add acme/saludos --update` (o `-u`) acepta el commit actual de la referencia y reescribe el lockfile. Úsalo solo después de revisar el cambio.
+- `sen remove` elimina también la entrada del lockfile.
+- `sen list` muestra el commit fijado entre corchetes.
+
+El lockfile se escribe con claves ordenadas; puedes versionarlo en git. Si editas `senion.json` a mano y añades una dependencia, `sen install` fija su commit en la primera instalación (modelo TOFU: la primera descarga se confía).
 
 ## Administrar dependencias
 
@@ -130,7 +152,7 @@ sen list
 ```
 
 ```
-ok   saludos  acme/saludos@v1.0.0
+ok   saludos  acme/saludos@v1.0.0 [3f2c1ab9c4d5]
 miss util    acme/util@main
 ```
 

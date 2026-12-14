@@ -13,6 +13,7 @@ use crate::json;
 use crate::value::{Map, Value};
 
 pub const MANIFEST: &str = "senion.json";
+pub const LOCKFILE: &str = "senion.lock";
 pub const MODULES: &str = "sen_modules";
 
 #[derive(Clone)]
@@ -217,7 +218,147 @@ pub fn package_dir(project: &Path, name: &str) -> PathBuf {
     project.join(MODULES).join(name)
 }
 
-pub fn add(project: &Path, spec: &str) -> Result<PackageSpec, String> {
+/// First 12 characters of a revision, safe for hand-edited (Unicode) lockfiles.
+fn short_commit(commit: &str) -> String {
+    commit.chars().take(12).collect()
+}
+
+/// Resolved revision for one dependency. `senion.lock` records the exact
+/// commit (and repository) that was installed the first time; later installs
+/// must match it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockEntry {
+    pub repo: String,
+    pub commit: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Lock {
+    pub packages: BTreeMap<String, LockEntry>,
+}
+
+impl Lock {
+    pub fn load(project: &Path) -> Result<Lock, String> {
+        let path = project.join(LOCKFILE);
+        if !path.exists() {
+            return Ok(Lock::default());
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+        let value = json::decode(&text)
+            .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
+        let Value::Map(root) = value else {
+            return Err(format!("{} must contain a JSON object", path.display()));
+        };
+        let root = root.borrow();
+        let mut packages = BTreeMap::new();
+        if let Some(Value::Map(entries)) = root.get("packages") {
+            for (name, value) in entries.borrow().iter() {
+                let Value::Map(entry) = value else {
+                    return Err(format!(
+                        "{}: entry `{name}` must be a JSON object",
+                        path.display()
+                    ));
+                };
+                let entry = entry.borrow();
+                let repo = entry.get("repo").map(Value::to_text).unwrap_or_default();
+                let commit = entry.get("commit").map(Value::to_text).unwrap_or_default();
+                if repo.is_empty() || commit.is_empty() {
+                    return Err(format!(
+                        "{}: entry `{name}` needs `repo` and `commit`",
+                        path.display()
+                    ));
+                }
+                packages.insert(name.clone(), LockEntry { repo, commit });
+            }
+        }
+        Ok(Lock { packages })
+    }
+
+    pub fn save(&self, project: &Path) -> Result<(), String> {
+        let mut entries = Map::new();
+        for (name, entry) in &self.packages {
+            let mut detail = Map::new();
+            detail.insert("repo".into(), Value::text(entry.repo.clone()));
+            detail.insert("commit".into(), Value::text(entry.commit.clone()));
+            entries.insert(name.clone(), Value::map(detail));
+        }
+        let mut root = Map::new();
+        root.insert("version".into(), Value::Int(1));
+        root.insert("packages".into(), Value::map(entries));
+        let text = Value::map(root)
+            .to_json_pretty()
+            .map_err(|error| format!("could not encode lockfile: {error}"))?;
+        let path = project.join(LOCKFILE);
+        std::fs::write(&path, format!("{text}\n"))
+            .map_err(|error| format!("could not write {}: {error}", path.display()))
+    }
+
+    pub fn set(&mut self, name: &str, entry: LockEntry) -> Result<(), String> {
+        match self.packages.get(name) {
+            Some(existing) if existing.repo != entry.repo || existing.commit != entry.commit => {
+                Err(format!(
+                    "{LOCKFILE} pins {name} at {} ({}), but the installed copy is {} ({}); \
+                     run `sen install --force` only after reviewing the change",
+                    short_commit(&existing.commit),
+                    existing.repo,
+                    short_commit(&entry.commit),
+                    entry.repo
+                ))
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.packages.insert(name.to_string(), entry);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Commit currently checked out in a cloned package.
+fn installed_commit(target: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(target)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .map_err(|error| format!("could not run git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "could not read the installed revision of {}: {}",
+            target.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn clone_repo(url: &str, reference: Option<&str>, target: &Path) -> Result<(), String> {
+    let mut command = Command::new("git");
+    command.arg("clone").arg("--depth").arg("1").arg("--quiet");
+    if let Some(reference) = reference {
+        command.arg("--branch").arg(reference);
+    }
+    command.arg(url).arg(target);
+    let output = command
+        .output()
+        .map_err(|error| format!("could not run git: {error}"))?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let _ = std::fs::remove_dir_all(target);
+        return Err(format!(
+            "could not clone {url}: {}",
+            if message.is_empty() {
+                "git clone failed".into()
+            } else {
+                message
+            }
+        ));
+    }
+    Ok(())
+}
+
+pub fn add(project: &Path, spec: &str, update: bool) -> Result<PackageSpec, String> {
     let package = parse_spec(spec)?;
     let mut manifest = match Manifest::load(project)? {
         Some(manifest) => manifest,
@@ -234,7 +375,13 @@ pub fn add(project: &Path, spec: &str) -> Result<PackageSpec, String> {
     }
     manifest.set_dependency(&package.name, &package.spec())?;
     manifest.save()?;
-    install_one(project, &package, false)?;
+    let mut lock = Lock::load(project)?;
+    if update {
+        lock.packages.remove(&package.name);
+    }
+    let entry = install_one(project, &package, update, &lock)?;
+    lock.set(&package.name, entry)?;
+    lock.save(project)?;
     Ok(package)
 }
 
@@ -250,6 +397,8 @@ pub fn install(project: &Path, force: bool) -> Result<usize, String> {
         println!("No dependencies to install.");
         return Ok(0);
     }
+    let lock = Lock::load(project)?;
+    let mut resolved = Lock::default();
     let mut failures = 0usize;
     for (name, spec) in dependencies {
         let package = match parse_spec(&spec) {
@@ -268,28 +417,60 @@ pub fn install(project: &Path, force: bool) -> Result<usize, String> {
             failures += 1;
             continue;
         }
-        if let Err(error) = install_one(project, &package, force) {
-            eprintln!("error: {error}");
-            failures += 1;
+        match install_one(project, &package, force, &lock) {
+            Ok(entry) => {
+                resolved.packages.insert(name, entry);
+            }
+            Err(error) => {
+                eprintln!("error: {error}");
+                failures += 1;
+            }
         }
+    }
+    if failures == 0 {
+        resolved.save(project)?;
     }
     Ok(failures)
 }
 
-fn install_one(project: &Path, package: &PackageSpec, force: bool) -> Result<(), String> {
+fn install_one(
+    project: &Path,
+    package: &PackageSpec,
+    force: bool,
+    lock: &Lock,
+) -> Result<LockEntry, String> {
     let target = package_dir(project, &package.name);
+    let expected = lock.packages.get(&package.name);
     if target.exists() {
-        if !force {
+        let current = installed_commit(&target)?;
+        if let Some(expected) = expected {
+            if expected.repo != package.repo || expected.commit != current {
+                if !force {
+                    return Err(format!(
+                        "{} is at {} but {LOCKFILE} pins {} at {}; \
+                         run `sen install --force` to restore the pinned revision \
+                         or `sen add {} --update` to accept the new one",
+                        package.name,
+                        short_commit(&current),
+                        expected.repo,
+                        short_commit(&expected.commit),
+                        package.repo
+                    ));
+                }
+            } else {
+                println!("  ok  {} {} (pinned)", package.name, short_commit(&current));
+                return Ok(expected.clone());
+            }
+        } else {
             println!(
                 "  ok  {} {} (already installed)",
                 package.name,
-                package
-                    .reference
-                    .as_deref()
-                    .map(|r| format!("@{r}"))
-                    .unwrap_or_default()
+                short_commit(&current)
             );
-            return Ok(());
+            return Ok(LockEntry {
+                repo: package.repo.clone(),
+                commit: current,
+            });
         }
         std::fs::remove_dir_all(&target).map_err(|error| {
             format!(
@@ -312,31 +493,40 @@ fn install_one(project: &Path, package: &PackageSpec, force: bool) -> Result<(),
             .map(|r| format!("@{r}"))
             .unwrap_or_default()
     );
-    let mut command = Command::new("git");
-    command.arg("clone").arg("--depth").arg("1").arg("--quiet");
-    if let Some(reference) = &package.reference {
-        command.arg("--branch").arg(reference);
-    }
-    command.arg(&package.url).arg(&target);
-    let output = command
-        .output()
-        .map_err(|error| format!("could not run git: {error}"))?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let _ = std::fs::remove_dir_all(&target);
-        return Err(format!(
-            "could not install {} from {}: {}",
+    clone_repo(&package.url, package.reference.as_deref(), &target)?;
+    let current = installed_commit(&target)?;
+    if let Some(expected) = expected {
+        if expected.repo != package.repo || expected.commit != current {
+            let _ = std::fs::remove_dir_all(&target);
+            return Err(format!(
+                "{} resolved to {} but {LOCKFILE} pins {} at {}; \
+                 the reference moved. Review the change and run \
+                 `sen add {} --update` to accept it",
+                package.name,
+                short_commit(&current),
+                expected.repo,
+                short_commit(&expected.commit),
+                package.repo
+            ));
+        }
+        println!(
+            "  ok  {} {} (pinned) in {}",
             package.name,
-            package.url,
-            if message.is_empty() {
-                "git clone failed".into()
-            } else {
-                message
-            }
-        ));
+            short_commit(&current),
+            target.display()
+        );
+    } else {
+        println!(
+            "  ok  {} {} installed in {}",
+            package.name,
+            short_commit(&current),
+            target.display()
+        );
     }
-    println!("  ok  {} installed in {}", package.name, target.display());
-    Ok(())
+    Ok(LockEntry {
+        repo: package.repo.clone(),
+        commit: current,
+    })
 }
 
 pub fn remove(project: &Path, name: &str) -> Result<(), String> {
@@ -345,6 +535,9 @@ pub fn remove(project: &Path, name: &str) -> Result<(), String> {
     };
     let removed = manifest.remove_dependency(name);
     manifest.save()?;
+    let mut lock = Lock::load(project)?;
+    lock.packages.remove(name);
+    lock.save(project)?;
     let target = package_dir(project, name);
     if target.exists() {
         std::fs::remove_dir_all(&target)
@@ -367,13 +560,20 @@ pub fn list(project: &Path) -> Result<(), String> {
         println!("No dependencies.");
         return Ok(());
     }
+    let lock = Lock::load(project)?;
     for (name, spec) in dependencies {
         let installed = package_dir(project, &name).is_dir();
+        let pinned = lock
+            .packages
+            .get(&name)
+            .map(|entry| format!(" [{}]", short_commit(&entry.commit)))
+            .unwrap_or_default();
         println!(
-            "{} {}  {}",
+            "{} {}  {}{}",
             if installed { "ok  " } else { "miss" },
             name,
-            spec
+            spec,
+            pinned
         );
     }
     Ok(())
@@ -517,4 +717,128 @@ end)
             .map_err(|error| format!("could not write {}: {error}", gitignore.display()))?;
     }
     Ok(project.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("senion-pkg-{label}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
+
+    fn source_repo(root: &Path) -> PathBuf {
+        let repo = root.join("source");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join("main.sen"), "echo(\"uno\")\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "uno"]);
+        repo
+    }
+
+    fn spec(repo: &Path) -> PackageSpec {
+        PackageSpec {
+            name: "saludos".into(),
+            repo: "acme/saludos".into(),
+            reference: Some("main".into()),
+            url: format!("file://{}", repo.display()),
+        }
+    }
+
+    #[test]
+    fn lock_round_trip_and_pin_enforcement() {
+        let root = temp_dir("lock");
+        let mut lock = Lock::default();
+        lock.set(
+            "saludos",
+            LockEntry {
+                repo: "acme/saludos".into(),
+                commit: "a".repeat(40),
+            },
+        )
+        .unwrap();
+        lock.save(&root).unwrap();
+        let loaded = Lock::load(&root).unwrap();
+        assert_eq!(loaded.packages["saludos"].commit, "a".repeat(40));
+
+        let clash = lock.set(
+            "saludos",
+            LockEntry {
+                repo: "acme/saludos".into(),
+                commit: "b".repeat(40),
+            },
+        );
+        assert!(clash.is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_pins_the_commit_and_rejects_a_moved_reference() {
+        let root = temp_dir("install");
+        let repo = source_repo(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let package = spec(&repo);
+        let expected = installed_commit(&repo).unwrap();
+
+        let mut lock = Lock::default();
+        let entry = install_one(&project, &package, false, &lock).unwrap();
+        assert_eq!(entry.commit, expected);
+        lock.set(&package.name, entry).unwrap();
+        lock.save(&project).unwrap();
+
+        let again = install_one(&project, &package, false, &lock).unwrap();
+        assert_eq!(again.commit, expected);
+
+        // Move the branch upstream: a fresh pinned install must refuse it.
+        std::fs::write(repo.join("main.sen"), "echo(\"dos\")\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "dos"]);
+        std::fs::remove_dir_all(package_dir(&project, "saludos")).unwrap();
+        let error = install_one(&project, &package, true, &lock).unwrap_err();
+        assert!(error.contains("pins"), "unexpected error: {error}");
+        assert!(!package_dir(&project, "saludos").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_rejects_a_wrong_pin() {
+        let root = temp_dir("wrong");
+        let repo = source_repo(&root);
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let package = spec(&repo);
+        let mut lock = Lock::default();
+        lock.packages.insert(
+            "saludos".into(),
+            LockEntry {
+                repo: "acme/saludos".into(),
+                commit: "0".repeat(40),
+            },
+        );
+        let error = install_one(&project, &package, true, &lock).unwrap_err();
+        assert!(error.contains("senion.lock"));
+        assert!(!package_dir(&project, "saludos").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
