@@ -80,7 +80,7 @@ impl Vm {
             test_mode: false,
             tests: TestStats::default(),
             program_path: None,
-            max_call_depth: 700,
+            max_call_depth: 2000,
             call_depth: 0,
             current_protos: Rc::new(Vec::new()),
             active_envs: Vec::new(),

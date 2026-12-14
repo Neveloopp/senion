@@ -8,6 +8,7 @@ network: a Senion server handles redirects and a fake proxy answers.
 
 import functools
 import json
+import os
 import pathlib
 import socket
 import socketserver
@@ -182,6 +183,23 @@ def main():
                 sys.stdout.write(result.stdout)
                 sys.stderr.write(result.stderr)
                 raise SystemExit(result.returncode)
+
+            # NO_PROXY=* must bypass a broken proxy.
+            env = dict(os.environ, HTTP_PROXY="http://127.0.0.1:9", NO_PROXY="*")
+            bypass = subprocess.run(
+                [
+                    sen,
+                    "-e",
+                    f'assert(fetch.get("http://127.0.0.1:{port}/headers").ok)',
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=30,
+            )
+            if bypass.returncode:
+                sys.stderr.write(bypass.stderr)
+                raise SystemExit("NO_PROXY=* did not bypass the proxy")
         finally:
             stop(server)
             stop(other_server)

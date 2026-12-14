@@ -495,7 +495,11 @@ fn parse_proxy(text: &str) -> Result<Url, String> {
 fn env_proxy(scheme: &str, host: &str) -> Option<String> {
     if let Ok(no_proxy) = std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")) {
         for entry in no_proxy.split(',') {
-            let entry = entry.trim().trim_start_matches('.');
+            let entry = entry.trim();
+            if entry == "*" {
+                return None;
+            }
+            let entry = entry.trim_start_matches('.');
             if !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}"))) {
                 return None;
             }

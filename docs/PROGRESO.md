@@ -62,7 +62,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-04 | Media | completado | (commit B-06/S-04) | `tools/test_http.py` | request smuggling |
 | S-05 | Baja | completado | (commit S-05) | `tools/test_http.py` | symlinks en estáticos |
 | S-06 | Baja | completado | | `tools/test_http.py` | temporales de `http.*` |
-| S-07 | Baja | completado | | `tools/test_fetch.py` | `NO_PROXY=*` |
+| S-07 | Baja | completado | (commit S-07) | `tools/test_fetch.py` | `NO_PROXY=*` |
 | S-08 | Baja | completado | | `tools/test_fetch.py` | plazo cubre el cuerpo |
 | S-09 | Baja | completado | | (medido) | cuerpos grandes sin triple copia |
 | L-01 | — | pendiente | | — | operadores bit a bit |
@@ -102,3 +102,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - B-03: `Transfer-Encoding: chunked` de entrada ahora se decodifica (antes llegaba vacío sin error). Prueba cruda en `tools/test_http.py`.
 - B-07: el `request target` en forma absoluta (`GET http://host/path`) ya se reduce a la ruta. Prueba cruda en `tools/test_http.py`.
 - B-04: el lexer ignora un BOM UTF-8 inicial. Test Rust `ignores_a_leading_utf8_bom`.
+- S-07: `NO_PROXY=*` desactiva el proxy en `fetch`. Prueba en `tools/test_fetch.py` (proxy roto + `NO_PROXY=*`).
