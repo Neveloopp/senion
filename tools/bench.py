@@ -128,6 +128,28 @@ while i < 10000000:
 print(total)
 """
 
+FN_LOOP = """fn bucle(n)
+    i := 0
+    total := 0
+    while i < n do
+        total += i
+        i += 1
+    end
+    return total
+end
+echo(bucle(10000000))
+"""
+
+FN_LOOP_PY = """def bucle(n):
+    i = 0
+    total = 0
+    while i < n:
+        total += i
+        i += 1
+    return total
+print(bucle(10000000))
+"""
+
 HELLO_BUDGET_KB = 6 * 1024
 MAPS_BUDGET_KB = 80 * 1024
 BIGMAP_BUDGET_KB = 64 * 1024
@@ -250,6 +272,18 @@ def main():
                 (time.perf_counter() - loop_start) * 1000, 3
             )
 
+        fn_loop = root / "fn_loop.sen"
+        fn_loop.write_text(FN_LOOP)
+        results["fn_loop10m_ms"] = round(
+            median_ms([sen, str(fn_loop)], 1 if args.quick else 2), 3
+        )
+        if python:
+            fn_loop_py = root / "fn_loop.py"
+            fn_loop_py.write_text(FN_LOOP_PY)
+            results["fn_loop10m_python_ms"] = round(
+                median_ms([python, str(fn_loop_py)], 1 if args.quick else 2), 3
+            )
+
         results["maps200k_ms"] = round(median_ms([sen, str(maps)], maps_runs), 3)
         maps_kb = peak_rss_kb(sen, maps)
         results["maps200k_rss_kb"] = maps_kb
@@ -324,6 +358,16 @@ def main():
             "<= 3x CPython",
         ),
         (
+            "loop 10M in fn",
+            f"{results['fn_loop10m_ms']:.1f} ms"
+            + (
+                f"; {results['fn_loop10m_ms'] / results['fn_loop10m_python_ms']:.2f}x CPython"
+                if results.get("fn_loop10m_python_ms")
+                else ""
+            ),
+            "<= 3x CPython",
+        ),
+        (
             "200k maps",
             f"{results['maps200k_ms']:.1f} ms"
             + (f"; {maps_kb / 1024:.1f} MiB RSS" if maps_kb else ""),
@@ -379,6 +423,15 @@ def main():
             f"200k closures used {closures_kb / 1024:.1f} MiB (budget {CLOSURES_BUDGET_KB / 1024:.0f} MiB); "
             "the cycle collector may not be reclaiming transient closures"
         )
+
+    # Timing gates are lenient (4x) to tolerate noisy CI runners while still
+    # catching gross regressions; the printed target is 3x.
+    if results.get("fib30_python_ms"):
+        if results["fib30_ms"] / results["fib30_python_ms"] > 4:
+            failures.append("fib(30) is more than 4x CPython")
+    if results.get("fn_loop10m_python_ms"):
+        if results["fn_loop10m_ms"] / results["fn_loop10m_python_ms"] > 4:
+            failures.append("the loop inside a function is more than 4x CPython")
 
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps(results, indent=2) + "\n")

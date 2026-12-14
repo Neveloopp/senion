@@ -10,6 +10,7 @@ Senion prioriza un arranque rápido y un consumo de memoria bajo sobre la veloci
 | «Hola mundo» | ≤ 6 MiB de RSS |
 | `fib(30)` | ≤ 3× CPython 3.13 |
 | Bucle `while` de 10M | ≤ 3× CPython 3.13 |
+| Bucle `while` de 10M dentro de una función | ≤ 3× CPython 3.13 |
 | 200.000 mapas de una clave | ≤ 80 MiB de RSS |
 | 200.000 claves en un solo mapa | ≤ 64 MiB de RSS |
 | 200.000 cierres transitorios | ≤ 32 MiB de RSS |
@@ -45,7 +46,8 @@ Del 2026-12-13, Linux x86_64, binario musl `release` de la versión `1.0.0-beta.
 | Bucle `while` de 10M | 980,4 ms de mediana | 903,1 ms | ≤3× |
 | 200.000 mapas de una clave | 44,2 MB RSS | — | ≤80 MB |
 | 200.000 claves en un solo mapa | ~365 ms; 28 MB RSS | — | ≤64 MB |
-| 200.000 cierres transitorios | ~1,7 s; 2 MB RSS (22 s y 92 MB sin colector) | — | ≤32 MB |
+| 200.000 cierres transitorios | ~0,54 s; 2,2 MB RSS (22 s y 92 MB sin colector) | — | ≤32 MB |
+| Bucle 10M dentro de una función | ~1,2 s; 2,4× CPython | ~0,5 s | ≤3× |
 | Global dentro de una función | 1,02× una local | — | = local |
 | Binario `sen` | ~3,6 MiB | — | pocos MB con TLS |
 

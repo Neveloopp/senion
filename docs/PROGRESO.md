@@ -77,9 +77,9 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-10 | — | pendiente | | — | estáticos componibles |
 | L-11 | — | pendiente | | — | keep-alive/servidor TLS |
 | P-01 | — | completado | beta.5 | `tools/bench.py` | mapa híbrido |
-| P-02 | — | en curso | | `tools/bench.py` | cierres 2,2× más lentos |
-| P-03 | — | en curso | | `tools/bench.py` | bucle en función 4,3× Python |
-| P-04 | — | en curso | | `tools/bench.py` | gate de rendimiento por perfil |
+| P-02 | — | completado | (commit P-02/P-03) | `tools/bench.py` | cierres rápidos |
+| P-03 | — | completado | (commit P-02/P-03) | `tools/bench.py` | bucle en función 2,4× Python (≤3×) |
+| P-04 | — | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
 | D-01 | — | completado | (commit D) | CHANGELOG + PROGRESO.md | lista viva de abiertos |
 | D-02 | — | completado | (commit D) | CHANGELOG | afirmación corregida |
 | D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
@@ -106,3 +106,4 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 - B-12: límite de recursión de 700 a 2000; error limpio por encima. Prueba en `tests/core.test.sen`.
 - S-08/S-09: el plazo de `fetch` cubre el cuerpo (lectura por bloques con comprobación) y los cuerpos >8 MiB ya no duplican memoria en `body`.
 - D-01/D-02/D-04: `docs/PROGRESO.md` pasa a ser la lista viva de abiertos; el CHANGELOG ya no oculta B-01 y `tools/test_gc.py` cubre los cierres dentro de nativas. D-03: todos los commits a partir de B-01 usan `git commit -F` con saltos reales.
+- P-02/P-03: raíces completas del colector (todos los marcos activos) + umbral 4096. 200k cierres ~0,54 s (antes ~1,8 s), 200k contextos ~0,7 s (antes ~2,1 s); bucle en función 2,4× Python. Perfil y gate en `tools/bench.py`.

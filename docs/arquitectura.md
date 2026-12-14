@@ -254,7 +254,7 @@ Medición del 2026-12-13 en Linux x86_64 (musl, `release`), con el binario de ~3
 - El bytecode se compila en cada arranque; no hay JIT ni caché en disco.
 - La velocidad se mide sobre scripts completos, con el arranque incluido; no es una garantía por operación.
 - `Value` mide 24 bytes; listas y mapas se comparten por `Rc`.
-- El colector de entornos se activa cada 512 unidades de trabajo, no en cada instrucción.
+- El colector de entornos se activa cada 4096 unidades de trabajo, no en cada instrucción.
 - Los marcos sin literales de cierre se reciclan y los ámbitos solo se registran cuando un cierre los captura.
 - Los ciclos de datos sin entornos siguen dependiendo del conteo de referencias.
 - `SENION_MEMORY_REPORT=1` imprime el pico de RSS (`VmHWM`) al terminar.

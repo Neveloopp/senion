@@ -224,20 +224,6 @@ impl Vm {
         }
     }
 
-    /// Recycle a frame that is known not to contain closure literals, so it
-    /// cannot have been captured and cannot be part of a cycle.
-    fn finish_fresh_env(&mut self, env: EnvRef) {
-        if self.env_pool.len() >= 1024 || Rc::strong_count(&env) != 1 {
-            return;
-        }
-        {
-            let mut frame = env.borrow_mut();
-            frame.vars.clear();
-            frame.parent = None;
-        }
-        self.env_pool.push(env);
-    }
-
     fn finish_env(&mut self, env: EnvRef, escaped: Option<&Value>) {
         let _ = escaped;
         if env.borrow().captured {
@@ -301,14 +287,11 @@ impl Vm {
                 }
             }
         }
-        // Frames without closure literals cannot participate in a cycle, so
-        // they avoid the active-frame table and the extra reference needed to
-        // inspect the frame after `exec`.
-        let frame_env = if proto.has_closures {
-            Some(env.clone())
-        } else {
-            None
-        };
+        // Every active frame is a mark root: even frames without closure
+        // literals can hold values (lists, maps, closures) in their locals.
+        // The extra reference is released before `finish_env`, so pooling of
+        // fresh frames still works.
+        let frame_env = env.clone();
         let previous = if proto.has_closures {
             Some(self.current_protos.clone())
         } else {
@@ -329,9 +312,7 @@ impl Vm {
         };
         self.call_depth += 1;
         let env_mark = self.active_envs.len();
-        if let Some(frame_env) = &frame_env {
-            self.active_envs.push(frame_env.clone());
-        }
+        self.active_envs.push(frame_env.clone());
         let mut stack = self.take_stack();
         let result = self.exec(proto, env.clone(), argc, &mut stack);
         self.return_stack(stack);
@@ -340,13 +321,8 @@ impl Vm {
         if let Some(previous) = previous {
             self.current_protos = previous;
         }
-        match frame_env {
-            Some(frame_env) => {
-                drop(env);
-                self.finish_env(frame_env, result.as_ref().ok());
-            }
-            None => self.finish_fresh_env(env),
-        }
+        drop(env);
+        self.finish_env(frame_env, result.as_ref().ok());
         if pin_mark != usize::MAX {
             self.pinned.truncate(pin_mark);
         }
@@ -384,7 +360,7 @@ impl Vm {
     /// in any environment. Native calls that never touch a closure leave the
     /// counter unchanged, so large data loops do not pay for a heap scan.
     fn maybe_collect_cycles(&mut self, extra: &[Value]) {
-        if !self.cycle_collector || self.native_depth > 0 || self.cycle_work < 512 {
+        if !self.cycle_collector || self.native_depth > 0 || self.cycle_work < 4096 {
             return;
         }
         self.cycle_work = 0;
