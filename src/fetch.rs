@@ -422,6 +422,26 @@ impl Response {
                 .iter()
                 .map(|(name, value)| (name.clone(), Value::text(value.clone()))),
         );
+        // Repeated headers (Set-Cookie above all) are not representable in a
+        // map. `header_values` keeps every value in wire order and `cookies`
+        // collects the Set-Cookie ones.
+        let mut grouped: std::collections::BTreeMap<&str, Vec<Value>> =
+            std::collections::BTreeMap::new();
+        let mut cookies = Vec::new();
+        for (name, value) in &self.headers {
+            grouped
+                .entry(name.as_str())
+                .or_default()
+                .push(Value::text(value.clone()));
+            if name == "set-cookie" {
+                cookies.push(Value::text(value.clone()));
+            }
+        }
+        let header_values = Value::map_from(
+            grouped
+                .into_iter()
+                .map(|(name, values)| (name.to_string(), Value::list(values))),
+        );
         let text = if self.body.len() <= BODY_TEXT_LIMIT {
             String::from_utf8_lossy(&self.body).into_owned()
         } else {
@@ -435,6 +455,8 @@ impl Response {
             ),
             ("url".to_string(), Value::text(url.to_string())),
             ("headers".to_string(), headers),
+            ("header_values".to_string(), header_values),
+            ("cookies".to_string(), Value::list(cookies)),
             ("body".to_string(), Value::text(text)),
             ("body_bytes".to_string(), Value::bytes(self.body)),
         ])
@@ -447,6 +469,8 @@ fn error_response(error: &str, url: &str) -> Value {
         ("ok".to_string(), Value::Bool(false)),
         ("url".to_string(), Value::text(url.to_string())),
         ("headers".to_string(), Value::map(Map::new())),
+        ("header_values".to_string(), Value::map(Map::new())),
+        ("cookies".to_string(), Value::list(Vec::new())),
         ("body".to_string(), Value::text(String::new())),
         ("body_bytes".to_string(), Value::bytes(Vec::new())),
         ("error".to_string(), Value::text(error.to_string())),

@@ -74,7 +74,34 @@ assert(json.decode(proxied.body).request_line == "GET http://example.com/x HTTP/
 tunnel := fetch.get("https://example.com/", {proxy: "http://127.0.0.1:@PROXY@"})
 assert(tunnel.ok == false)
 assert(contains(tunnel.error, "CONNECT"))
+
+# Duplicate response headers are preserved.
+cookies := fetch.get("http://127.0.0.1:@COOKIE@/")
+assert(cookies.ok)
+assert(len(cookies.cookies) == 2)
+assert(contains(cookies.cookies[0], "a=1"))
+assert(contains(cookies.cookies[1], "b=2"))
+assert(len(cookies.header_values["set-cookie"]) == 2)
+assert(cookies.headers["set-cookie"] == cookies.cookies[1])
 '''
+
+
+class CookieHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        data = b""
+        self.request.settimeout(5)
+        while b"\r\n\r\n" not in data:
+            chunk = self.request.recv(4096)
+            if not chunk:
+                return
+            data += chunk
+        self.request.sendall(
+            b"HTTP/1.1 200 OK\r\n"
+            b"Set-Cookie: a=1; Path=/\r\n"
+            b"Set-Cookie: b=2; Path=/\r\n"
+            b"Content-Length: 2\r\n"
+            b"Connection: close\r\n\r\nok"
+        )
 
 
 class ProxyHandler(socketserver.BaseRequestHandler):
@@ -140,10 +167,14 @@ def main():
     port = free_port()
     other = free_port()
     proxy_port = free_port()
+    cookie_port = free_port()
 
     proxy = Proxy(("127.0.0.1", proxy_port), ProxyHandler)
     proxy_thread = threading.Thread(target=proxy.serve_forever, daemon=True)
     proxy_thread.start()
+    cookie = Proxy(("127.0.0.1", cookie_port), CookieHandler)
+    cookie_thread = threading.Thread(target=cookie.serve_forever, daemon=True)
+    cookie_thread.start()
 
     with tempfile.TemporaryDirectory(prefix="senion-fetch-") as temp:
         root = pathlib.Path(temp)
@@ -156,6 +187,7 @@ def main():
             CLIENT.replace("@PORT@", str(port))
             .replace("@OTHER@", str(other))
             .replace("@PROXY@", str(proxy_port))
+            .replace("@COOKIE@", str(cookie_port))
         )
 
         server = subprocess.Popen(
@@ -204,6 +236,7 @@ def main():
             stop(server)
             stop(other_server)
             proxy.shutdown()
+            cookie.shutdown()
     print("fetch: credenciales, CR/LF y proxy: ok")
 
 

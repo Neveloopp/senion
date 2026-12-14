@@ -54,7 +54,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-08 | Baja | justificado | | `docs/lenguaje.md` | escapes desconocidos literales (diseño, documentado) |
 | B-09 | Baja | justificado | | `docs/especificacion.md` | `:=` redefine el nombre (diseño, documentado) |
 | B-10 | Baja | justificado | | `docs/arquitectura.md` | E/S bloqueante sin concurrencia (diseño) |
-| B-11 | Baja | pendiente | | — | Set-Cookie múltiple: requiere cabeceras con lista de valores |
+| B-11 | Baja | completado | (commit B-11) | `tools/test_fetch.py` | `header_values` y `cookies` |
 | B-12 | Baja | completado | (commit B-12) | `tests/core.test.sen` | profundidad de recursión |
 | S-01 | Media | pendiente | | — | lockfile/verificación de paquetes (plan abajo) |
 | S-02 | Media | bloqueado | | — | firma de releases: requiere una clave que aporte el usuario |
@@ -108,7 +108,6 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 
 - **S-01 (lockfile de paquetes):** añadir `senion.lock` con el commit SHA de cada dependencia; `sen add` lo escribe y `sen install` lo verifica (falla si el SHA no coincide).
 - **S-02 / G-LOCK (firma de releases):** bloqueado: hace falta una clave de firma que debe aportar el usuario (minisign/cosign). Plan: firmar `SHA256SUMS` y publicar la clave en el repositorio.
-- **B-11 (Set-Cookie múltiple):** requiere que las cabeceras de respuesta puedan llevar una lista de valores por nombre; cambio de API de `fetch`.
 - **L-02, L-03, L-04, L-06, L-07, L-08, L-10, L-11:** funcionalidad nueva (fechas con zona, regex, `format`, llamada opcional, enteros grandes, errores estructurados, estáticos componibles, keep-alive/TLS de servidor).
 - **L-05 (módulos con espacios de nombres):** cambio de lenguaje grande; `use` es inclusión textual.
 - **G-FUZZ:** `tools/fuzz_smoke.py` cubre el humo en CI; falta `cargo-fuzz`/AFL real con corpus.
@@ -132,3 +131,4 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - L-01: operadores bit a bit `| ^ & << >> ~` y sus asignaciones compuestas, con precedencia de Python. Prueba en `tests/core.test.sen`.
 - G-UNSAFE: job `audit` en CI (0 `unsafe` en `src/`, `cargo deny check advisories bans sources` con `deny.toml`).
 - G-FUZZ/G-ESTAB/G-ESPEC: `tools/fuzz_smoke.py` (300 entradas aleatorias sin pánico ni caída) en CI; `docs/estabilidad.md` y `docs/especificacion.md` (EBNF + semántica).
+- B-11: `fetch` devuelve `header_values` y `cookies`; un `Set-Cookie` repetido ya no se colapsa. Prueba en `tools/test_fetch.py`.

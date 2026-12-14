@@ -515,6 +515,7 @@ Opciones: `{headers: {}, query: {}, timeout: segundos, proxy: "http://host:puert
 - Los nombres y valores de cabecera se validan: un nombre vacío, con espacios, `:` o controles, o un valor con CR/LF, produce un error antes de abrir el socket.
 - `proxy` acepta `http://host:puerto`; `nil` o `""` lo desactivan. Sin esa opción se usan `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (y `NO_PROXY`) del entorno. Para `http` se envía la petición en forma absoluta; para `https` se abre un túnel `CONNECT`. Solo se admiten proxies `http://`.
 - El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`. A partir de 8 MiB, `body` queda vacío y el contenido completo está solo en `body_bytes` (evita duplicar el pico de memoria).
+- La respuesta incluye `headers` (último valor de cada nombre, en minúsculas), `header_values` (todas las apariciones de cada nombre, en orden) y `cookies` (los valores de `Set-Cookie`, en orden). Usa `header_values` o `cookies` cuando una cabecera se repita, como en `Set-Cookie`.
 
 ```senion
 respuesta := fetch.get("https://api.github.com/zen", {

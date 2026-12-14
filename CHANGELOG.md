@@ -4,7 +4,15 @@ Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de
 
 ## [1.0.0-beta.6] — 2026-12-13
 
-Sexta beta pública. Atiende la auditoría dura de beta.5. **No es estable** mientras queden hallazgos abiertos (ver [`docs/PROGRESO.md`](PROGRESO.md)).
+Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [`docs/PROGRESO.md`](PROGRESO.md)).
+
+### Añadido
+
+- Operadores bit a bit `|`, `^`, `&`, `<<`, `>>`, `~` y sus asignaciones compuestas, con precedencia de Python.
+- `tools/test_gc.py`: estrés del colector con 1000/5000/20000 cierres vivos.
+- `tools/fuzz_smoke.py`: 300 entradas pseudoaleatorias a `sen check` sin pánico ni caída, en CI.
+- Job `audit` con `cargo deny` y comprobación de que no hay `unsafe` en `src/`.
+- [`docs/estabilidad.md`](estabilidad.md) y [`docs/especificacion.md`](especificacion.md).
 
 ### Corregido
 
@@ -18,6 +26,7 @@ Sexta beta pública. Atiende la auditoría dura de beta.5. **No es estable** mie
 - **S-05:** `web.serve_static` ya no sirve archivos alcanzados por symlinks fuera de la raíz.
 - **S-07:** `NO_PROXY=*` desactiva el proxy en `fetch`.
 - **S-08:** el plazo de `fetch` ahora cubre también la lectura del cuerpo (un servidor que gotea bytes ya no mantiene la petición viva).
+- **B-11:** `fetch` conserva las cabeceras repetidas en `header_values` y `cookies` (antes dos `Set-Cookie` se colapsaban en la última).
 - **S-09:** las respuestas de `fetch` mayores de 8 MiB ya no duplican el pico de memoria en `body`.
 
 ### Cambiado
