@@ -1236,19 +1236,28 @@ impl Vm {
         if let (Value::Int(a), Value::Int(b)) = (&left, &right) {
             match op {
                 BinCode::Add => {
-                    return Ok(crate::value::bigint_value(BigInt::from(
-                        *a as i128 + *b as i128,
-                    )))
+                    return match a.checked_add(*b) {
+                        Some(value) => Ok(Value::Int(value)),
+                        None => Ok(crate::value::bigint_value(
+                            BigInt::from(*a) + BigInt::from(*b),
+                        )),
+                    }
                 }
                 BinCode::Sub => {
-                    return Ok(crate::value::bigint_value(BigInt::from(
-                        *a as i128 - *b as i128,
-                    )))
+                    return match a.checked_sub(*b) {
+                        Some(value) => Ok(Value::Int(value)),
+                        None => Ok(crate::value::bigint_value(
+                            BigInt::from(*a) - BigInt::from(*b),
+                        )),
+                    }
                 }
                 BinCode::Mul => {
-                    return Ok(crate::value::bigint_value(BigInt::from(
-                        *a as i128 * *b as i128,
-                    )))
+                    return match a.checked_mul(*b) {
+                        Some(value) => Ok(Value::Int(value)),
+                        None => Ok(crate::value::bigint_value(
+                            BigInt::from(*a) * BigInt::from(*b),
+                        )),
+                    }
                 }
                 BinCode::Eq => return Ok(Value::Bool(a == b)),
                 BinCode::Ne => return Ok(Value::Bool(a != b)),
@@ -1456,9 +1465,12 @@ fn checked_mul(a: &BigInt, b: &BigInt) -> VResult<BigInt> {
 
 fn subtract_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
-            a as i128 - b as i128,
-        ))),
+        (Value::Int(a), Value::Int(b)) => match a.checked_sub(b) {
+            Some(value) => Ok(Value::Int(value)),
+            None => Ok(crate::value::bigint_value(
+                BigInt::from(a) - BigInt::from(b),
+            )),
+        },
         (left, right) => {
             if let Some((a, b)) = int_operands(&left, &right) {
                 return check_bigint(a - b);
@@ -1502,9 +1514,12 @@ fn bitwise_values(left: Value, right: Value, op: BinCode) -> VResult<Value> {
 
 fn add_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
-            a as i128 + b as i128,
-        ))),
+        (Value::Int(a), Value::Int(b)) => match a.checked_add(b) {
+            Some(value) => Ok(Value::Int(value)),
+            None => Ok(crate::value::bigint_value(
+                BigInt::from(a) + BigInt::from(b),
+            )),
+        },
         (left @ (Value::Int(_) | Value::BigInt(_)), right @ (Value::Int(_) | Value::BigInt(_))) => {
             let (a, b) = int_operands(&left, &right).expect("integer operands");
             check_bigint(a + b)
@@ -1541,9 +1556,12 @@ fn add_values(left: Value, right: Value) -> VResult<Value> {
 
 fn multiply_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
-            a as i128 * b as i128,
-        ))),
+        (Value::Int(a), Value::Int(b)) => match a.checked_mul(b) {
+            Some(value) => Ok(Value::Int(value)),
+            None => Ok(crate::value::bigint_value(
+                BigInt::from(a) * BigInt::from(b),
+            )),
+        },
         (left @ (Value::Int(_) | Value::BigInt(_)), right @ (Value::Int(_) | Value::BigInt(_))) => {
             let (a, b) = int_operands(&left, &right).expect("integer operands");
             check_bigint(checked_mul(&a, &b)?)
@@ -1780,7 +1798,10 @@ fn contains_value(container: Value, needle: Value) -> VResult<Value> {
 fn unary_value(op: UnCode, value: Value) -> VResult<Value> {
     match op {
         UnCode::Neg => match value {
-            Value::Int(n) => Ok(crate::value::bigint_value(-BigInt::from(n))),
+            Value::Int(n) => match n.checked_neg() {
+                Some(value) => Ok(Value::Int(value)),
+                None => Ok(crate::value::bigint_value(-BigInt::from(n))),
+            },
             Value::BigInt(n) => Ok(crate::value::bigint_value(-n.as_ref())),
             Value::Float(f) => Ok(Value::Float(-f)),
             other => Err(RuntimeError::new(format!(

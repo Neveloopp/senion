@@ -114,9 +114,12 @@ fn math_namespace() -> Value {
 fn b_abs(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "math.abs")?;
     match &args[0] {
-        Value::Int(n) => Ok(crate::value::bigint_value(num_bigint::BigInt::from(
-            n.unsigned_abs(),
-        ))),
+        Value::Int(n) => match n.checked_abs() {
+            Some(value) => Ok(Value::Int(value)),
+            None => Ok(crate::value::bigint_value(num_bigint::BigInt::from(
+                n.unsigned_abs(),
+            ))),
+        },
         Value::BigInt(n) => Ok(crate::value::bigint_value(n.abs())),
         Value::Float(f) => Ok(Value::Float(f.abs())),
         other => Err(RuntimeError::new(format!(

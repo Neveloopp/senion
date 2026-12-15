@@ -16,7 +16,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 - **L-08:** `attempt` devuelve `error_info` estructurado (`kind`, `message`, `file`, `line`, `trace`); los errores de `return a op b` conservan posición y traza.
 - **L-03:** espacio `regex` con coincidencias, capturas con nombre, reemplazos y división; motor de tiempo lineal del crate `regex`.
 - **L-10:** `web.static(raíz)` devuelve un handler de estáticos componible con otras rutas; las funciones nativas pueden capturar estado (`NativeClosure`).
-- **L-07:** enteros de precisión arbitraria con promoción automática al desbordar `i64`; los literales, la aritmética, los operadores bit a bit y JSON conservan todos los dígitos. Límites controlados: 10.000 dígitos por literal, 1.000.000 de bits por resultado y exponente máximo 1.000.000.
+- **L-07:** enteros de precisión arbitraria con promoción automática al desbordar `i64`; los literales, la aritmética, los operadores bit a bit y JSON conservan todos los dígitos. Límites controlados: 10.000 dígitos por literal, 1.000.000 de bits por resultado y exponente máximo 1.000.000. La aritmética que cabe en `i64` usa la ruta rápida (`checked_add/sub/mul`) y solo crea un `BigInt` al desbordar.
 - **L-05:** módulos con espacio de nombres: `export` y `use "archivo" as nombre` devuelven un mapa aislado con las exportaciones.
 - **L-11:** `web.serve` soporta keep-alive (incluido pipeline), HTTP/1.0 y HTTPS con `tls: {cert, key}`.
 - **L-02:** `time.format` y `time.parse` con patrones `strftime`, zonas IANA, UTC y desplazamientos fijos; cambios de horario (DST) comprobados.
@@ -51,6 +51,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 
 - `time.format` y `time.parse` usan `jiff` con la base de zonas incluida en el binario; el comportamiento (zonas IANA, offsets, DST) no cambia.
 - El código con muchos cierres es ~2× más rápido (200.000 cierres transitorios: de ~1,8 s a ~0,85 s) y sigue liberando memoria (~2 MB).
+- La aritmética entera normal vuelve a ser una operación nativa de `i64`: el camino rápido no asigna `BigInt` y solo promociona al desbordar. El bucle en función queda en ~2,4× CPython en la medición local (gate de CI: 4×).
 - Los commits y las notas de release usan saltos de línea reales (D-03).
 
 ### Documentación
