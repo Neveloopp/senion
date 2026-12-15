@@ -208,7 +208,7 @@ def main():
             write_checksums(serve_dir, files)
             if key:
                 sign_checksums(serve_dir, key)
-            (serve_dir / "SHA256SUMS.ed25519").unlink()
+            (serve_dir / "SHA256SUMS.ed25519").unlink(missing_ok=True)
             missing = run_installer(base_url, dest, home, require_signature=True)
             if missing.returncode == 0:
                 raise SystemExit("installer accepted a release without a signature")

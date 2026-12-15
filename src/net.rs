@@ -925,12 +925,13 @@ fn server_tls_config(opts: &Map) -> VResult<Option<Arc<rustls::ServerConfig>>> {
         .map_err(|e| RuntimeError::new(format!("web.serve: could not read tls.cert: {e}")))?;
     let key_bytes = std::fs::read(key)
         .map_err(|e| RuntimeError::new(format!("web.serve: could not read tls.key: {e}")))?;
-    let certs = rustls_pemfile::certs(&mut &cert_bytes[..])
+    use rustls::pki_types::pem::PemObject;
+
+    let certs = rustls::pki_types::CertificateDer::pem_slice_iter(&cert_bytes)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| RuntimeError::new(format!("web.serve: invalid tls.cert: {e}")))?;
-    let key = rustls_pemfile::private_key(&mut &key_bytes[..])
-        .map_err(|e| RuntimeError::new(format!("web.serve: invalid tls.key: {e}")))?
-        .ok_or_else(|| RuntimeError::new("web.serve: tls.key has no private key"))?;
+    let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(&key_bytes)
+        .map_err(|e| RuntimeError::new(format!("web.serve: invalid tls.key: {e}")))?;
     let provider = Arc::new(rustls_rustcrypto::provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

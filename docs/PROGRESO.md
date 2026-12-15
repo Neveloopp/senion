@@ -66,7 +66,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | S-08 | Baja | completado | (commit S-08/S-09) | `tools/test_fetch.py` | plazo cubre el cuerpo |
 | S-09 | Baja | completado | (commit S-08/S-09) | (medido) | cuerpos grandes sin doble copia |
 | L-01 | — | completado | (commit L-01) | `tests/core.test.sen` | operadores bit a bit |
-| L-02 | — | completado | (commit L-02) | `tests/core.test.sen` | zonas IANA y desplazamientos fijos |
+| L-02 | — | completado | (commit L-02/CI) | `tests/core.test.sen` | zonas IANA y desplazamientos fijos (`jiff`) |
 | L-03 | — | completado | (commit L-03) | `tests/text.test.sen` | espacio `regex` con motor lineal |
 | L-04 | — | completado | (commit L-04) | `tests/core.test.sen` | `format` usa la misma conversión que la interpolación |
 | L-05 | — | completado | (commit L-05) | `tests/modules.test.sen` | `export` y `use "archivo" as nombre` |
@@ -85,7 +85,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
 | G-FUZZ | Puerta | completado | (commit G-FUZZ) | `fuzz/` + `tools/fuzz_smoke.py` | cargo-fuzz real: 1.729.144 + 251.175 entradas sin caídas |
-| G-UNSAFE | Puerta | completado | (commit G-UNSAFE) | CI `audit` | 0 `unsafe`, cargo-deny |
+| G-UNSAFE | Puerta | completado | (commit G-UNSAFE/CI) | CI `audit` | 0 `unsafe`, cargo-deny sin avisos |
 | G-LOCK | Puerta | completado | (commit S-02) | `tools/test_upgrade.py` | releases firmadas y verificadas por instaladores y `sen upgrade` |
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
 | G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
@@ -128,7 +128,7 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - P-02/P-03: raíces completas del colector (todos los marcos activos) + umbral 4096. 200k cierres ~0,54 s (antes ~1,8 s), 200k contextos ~0,7 s (antes ~2,1 s); bucle en función 2,4× Python. Perfil y gate en `tools/bench.py`.
 - S-06: los temporales de `http.*` van en un directorio 0700 que se borra al terminar. Test Rust `http_temp_dir_is_private`.
 - L-01: operadores bit a bit `| ^ & << >> ~` y sus asignaciones compuestas, con precedencia de Python. Prueba en `tests/core.test.sen`.
-- G-UNSAFE: job `audit` en CI (0 `unsafe` en `src/`, `cargo deny check advisories bans sources` con `deny.toml`).
+- G-UNSAFE: job `audit` en CI (0 `unsafe` en `src/`, `cargo deny check advisories bans sources` con `deny.toml`). Dependencias ajustadas para dejar los avisos a cero: `jiff` sustituye a `chrono`/`chrono-tz`, `url` 2.5.9, `rustls` 0.23.49 y sin `rustls-pemfile`.
 - G-FUZZ/G-ESTAB/G-ESPEC: `tools/fuzz_smoke.py` (300 entradas aleatorias sin pánico ni caída) en CI; `docs/estabilidad.md` y `docs/especificacion.md` (EBNF + semántica).
 - B-11: `fetch` devuelve `header_values` y `cookies`; un `Set-Cookie` repetido ya no se colapsa. Prueba en `tools/test_fetch.py`.
 - S-01: `senion.lock` fija el commit de cada dependencia; `sen add --update` re-pincha y `sen install` verifica. Pruebas Rust de pin, referencia movida y pin incorrecto.
@@ -142,4 +142,6 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - G-FUZZ: objetivos `fuzz_compile` y `fuzz_run` con corpus semilla versionado. Se añadieron `Vm::set_step_limit` y `Vm::clear_globals` para anfitriones con código no confiable y VMs en bucle. Pruebas de regresión de los límites BigInt en `tests/bigint.test.sen`.
 - L-05: `export fn`/`export x := ...` y `use "archivo" as nombre`: el módulo se evalúa en un ámbito aislado y devuelve un mapa con sus exportaciones (o los nombres públicos si no hay `export`). `use` simple conserva la inclusión textual. Pruebas en `tests/modules.test.sen`.
 - L-11: `web.serve` mantiene conexiones HTTP/1.1 (keep-alive y pipeline), respeta HTTP/1.0 y acepta `tls: {cert, key}` para HTTPS. Los workers escriben las respuestas (solo bytes cruzan hilos), así un cliente lento no bloquea la VM. Pruebas de keep-alive, pipeline, HTTP/1.0 y TLS en `tools/test_http.py`.
-- L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`.
+- CI: `tools/test_install.py` borraba `SHA256SUMS.ed25519` aunque no hubiera clave de firma; ahora usa `unlink(missing_ok=True)` y el caso de firma ausente se prueba igual. Reproducido sin `SENION_TEST_SIGNING_KEY` y verificado con y sin clave.
+- G-UNSAFE: `cargo-deny` fallaba por `chrono`/`chrono-tz` (RUSTSEC-2026-0543/0555), `url` 2.5.7 (RUSTSEC-2026-0592) y `rustls` 0.23.35 (RUSTSEC-2026-0285/0346/0348/0349). Migración a `jiff`, `url` 2.5.9, `rustls` 0.23.49 y `rustls-pki-types` para PEM. `cargo deny check advisories bans sources`: ok.
+- L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`. La implementación usa `jiff` con la base de zonas incluida en el binario (sustituye a `chrono`/`chrono-tz`, que quedaron sin mantenimiento).

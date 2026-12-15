@@ -2,10 +2,12 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
-use std::str::FromStr;
 
-use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
-use chrono_tz::Tz;
+use jiff::{
+    civil::{Date, DateTime, Time},
+    tz::{AmbiguousOffset, Offset, TimeZone},
+    Timestamp,
+};
 use num_traits::Signed;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1061,15 +1063,15 @@ fn b_time_weekday(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 
 /// A named IANA zone or a fixed UTC offset (`+02:00`, `-0500`, `+02`).
 enum ZoneSpec {
-    Named(Tz),
-    Offset(chrono::FixedOffset),
+    Named(TimeZone),
+    Offset(Offset),
 }
 
 fn utc_zone() -> ZoneSpec {
-    ZoneSpec::Offset(chrono::FixedOffset::east_opt(0).expect("zero offset"))
+    ZoneSpec::Offset(Offset::from_seconds(0).expect("zero offset"))
 }
 
-fn fixed_offset(name: &str) -> Option<chrono::FixedOffset> {
+fn fixed_offset(name: &str) -> Option<Offset> {
     let sign = match name.as_bytes().first()? {
         b'+' => 1,
         b'-' => -1,
@@ -1096,7 +1098,7 @@ fn fixed_offset(name: &str) -> Option<chrono::FixedOffset> {
     if hours > 23 || minutes > 59 {
         return None;
     }
-    chrono::FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60))
+    Offset::from_seconds(sign * (hours * 3600 + minutes * 60)).ok()
 }
 
 fn zone_arg(args: &[Value], index: usize) -> VResult<ZoneSpec> {
@@ -1107,7 +1109,7 @@ fn zone_arg(args: &[Value], index: usize) -> VResult<ZoneSpec> {
     if name.is_empty() || name.eq_ignore_ascii_case("utc") || name.eq_ignore_ascii_case("z") {
         return Ok(utc_zone());
     }
-    if let Ok(zone) = Tz::from_str(name) {
+    if let Ok(zone) = TimeZone::get(name) {
         return Ok(ZoneSpec::Named(zone));
     }
     if let Some(offset) = fixed_offset(name) {
@@ -1116,6 +1118,13 @@ fn zone_arg(args: &[Value], index: usize) -> VResult<ZoneSpec> {
     Err(RuntimeError::new(format!(
         "time: unknown time zone `{name}` (use an IANA name or +HH:MM)"
     )))
+}
+
+fn zone_time_zone(zone: &ZoneSpec) -> TimeZone {
+    match zone {
+        ZoneSpec::Named(zone) => zone.clone(),
+        ZoneSpec::Offset(offset) => TimeZone::fixed(*offset),
+    }
 }
 
 fn b_time_format(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -1128,52 +1137,45 @@ fn b_time_format(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         "%Y-%m-%dT%H:%M:%SZ"
     };
     let format = optional_text(args, 1).unwrap_or_else(|| default.to_string());
-    let utc = Utc
-        .timestamp_millis_opt(ms)
-        .single()
-        .ok_or_else(|| RuntimeError::new("time.format: timestamp is out of range"))?;
-    let text = match &zone {
-        ZoneSpec::Named(zone) => utc.with_timezone(zone).format(&format).to_string(),
-        ZoneSpec::Offset(offset) => utc.with_timezone(offset).format(&format).to_string(),
-    };
+    let timestamp = Timestamp::from_millisecond(ms)
+        .map_err(|_| RuntimeError::new("time.format: timestamp is out of range"))?;
+    let text = timestamp
+        .to_zoned(zone_time_zone(&zone))
+        .strftime(&format)
+        .to_string();
     Ok(Value::text(text))
 }
 
-fn local_timestamp(zone: &ZoneSpec, naive: &NaiveDateTime) -> VResult<Value> {
-    let local = match zone {
-        ZoneSpec::Named(zone) => match zone.from_local_datetime(naive) {
-            LocalResult::Single(dt) => LocalResult::Single(dt.timestamp_millis()),
-            LocalResult::Ambiguous(a, b) => {
-                LocalResult::Ambiguous(a.timestamp_millis(), b.timestamp_millis())
-            }
-            LocalResult::None => LocalResult::None,
-        },
-        ZoneSpec::Offset(offset) => match offset.from_local_datetime(naive) {
-            LocalResult::Single(dt) => LocalResult::Single(dt.timestamp_millis()),
-            LocalResult::Ambiguous(a, b) => {
-                LocalResult::Ambiguous(a.timestamp_millis(), b.timestamp_millis())
-            }
-            LocalResult::None => LocalResult::None,
-        },
-    };
-    match local {
-        LocalResult::Single(ms) => Ok(Value::Int(ms)),
+fn local_timestamp(zone: &ZoneSpec, naive: &DateTime) -> VResult<Value> {
+    let tz = zone_time_zone(zone);
+    let ambiguous = tz.to_ambiguous_zoned(*naive);
+    match ambiguous.offset() {
+        AmbiguousOffset::Unambiguous { .. } => {
+            let zoned = ambiguous
+                .compatible()
+                .map_err(|error| RuntimeError::new(format!("time.parse: {error}")))?;
+            Ok(Value::Int(zoned.timestamp().as_millisecond()))
+        }
         // A repeated local time (the hour that repeats in autumn) resolves to
         // the earlier instant, the same convention as most standard libraries.
-        LocalResult::Ambiguous(a, b) => Ok(Value::Int(a.min(b))),
-        LocalResult::None => Err(RuntimeError::new(
+        AmbiguousOffset::Fold { .. } => {
+            let earlier = ambiguous
+                .earlier()
+                .map_err(|error| RuntimeError::new(format!("time.parse: {error}")))?;
+            Ok(Value::Int(earlier.timestamp().as_millisecond()))
+        }
+        AmbiguousOffset::Gap { .. } => Err(RuntimeError::new(
             "time.parse: that local time does not exist in the zone (DST gap)",
         )),
     }
 }
 
 fn naive_timestamp(zone: &ZoneSpec, text: &str, format: &str) -> Option<VResult<Value>> {
-    if let Ok(naive) = NaiveDateTime::parse_from_str(text, format) {
+    if let Ok(naive) = DateTime::strptime(format, text) {
         return Some(local_timestamp(zone, &naive));
     }
-    if let Ok(date) = NaiveDate::parse_from_str(text, format) {
-        let naive = date.and_hms_opt(0, 0, 0).expect("midnight");
-        return Some(local_timestamp(zone, &naive));
+    if let Ok(date) = Date::strptime(format, text) {
+        return Some(local_timestamp(zone, &date.to_datetime(Time::midnight())));
     }
     None
 }
@@ -1183,8 +1185,8 @@ fn b_time_parse(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let text = text_arg(args, 0, "time.parse")?;
     let zone = zone_arg(args, 2)?;
     if let Some(format) = optional_text(args, 1) {
-        if let Ok(dt) = DateTime::parse_from_str(&text, &format) {
-            return Ok(Value::Int(dt.timestamp_millis()));
+        if let Ok(dt) = Timestamp::strptime(&format, &text) {
+            return Ok(Value::Int(dt.as_millisecond()));
         }
         if let Some(result) = naive_timestamp(&zone, &text, &format) {
             return result;
@@ -1193,8 +1195,8 @@ fn b_time_parse(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             "time.parse: `{text}` does not match format `{format}`"
         )));
     }
-    if let Ok(dt) = DateTime::parse_from_rfc3339(&text) {
-        return Ok(Value::Int(dt.timestamp_millis()));
+    if let Ok(dt) = text.parse::<Timestamp>() {
+        return Ok(Value::Int(dt.as_millisecond()));
     }
     for format in [
         "%Y-%m-%dT%H:%M:%S%.f",

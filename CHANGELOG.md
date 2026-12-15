@@ -2,7 +2,7 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
-## [1.0.0-beta.6] — 2026-12-13
+## [1.0.0-beta.6] — 2026-12-14
 
 Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [`docs/PROGRESO.md`](PROGRESO.md)).
 
@@ -16,12 +16,14 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 - **L-08:** `attempt` devuelve `error_info` estructurado (`kind`, `message`, `file`, `line`, `trace`); los errores de `return a op b` conservan posición y traza.
 - **L-03:** espacio `regex` con coincidencias, capturas con nombre, reemplazos y división; motor de tiempo lineal del crate `regex`.
 - **L-10:** `web.static(raíz)` devuelve un handler de estáticos componible con otras rutas; las funciones nativas pueden capturar estado (`NativeClosure`).
-- **L-07:** enteros de precisión arbitraria con promoción automática al desbordar `i64`; los literales, la aritmética, los operadores bit a bit y JSON conservan todos los dígitos.
+- **L-07:** enteros de precisión arbitraria con promoción automática al desbordar `i64`; los literales, la aritmética, los operadores bit a bit y JSON conservan todos los dígitos. Límites controlados: 10.000 dígitos por literal, 1.000.000 de bits por resultado y exponente máximo 1.000.000.
 - **L-05:** módulos con espacio de nombres: `export` y `use "archivo" as nombre` devuelven un mapa aislado con las exportaciones.
 - **L-11:** `web.serve` soporta keep-alive (incluido pipeline), HTTP/1.0 y HTTPS con `tls: {cert, key}`.
 - **L-02:** `time.format` y `time.parse` con patrones `strftime`, zonas IANA, UTC y desplazamientos fijos; cambios de horario (DST) comprobados.
 - `tools/test_gc.py`: estrés del colector con 1000/5000/20000 cierres vivos.
 - `tools/fuzz_smoke.py`: 300 entradas pseudoaleatorias a `sen check` sin pánico ni caída, en CI.
+- **G-FUZZ:** objetivos `cargo-fuzz` `fuzz_compile` (lexer, parser, módulos y compilador) y `fuzz_run` (bytecode con presupuesto de instrucciones), con corpus semilla versionado. Campaña: 1.729.144 y 251.175 entradas sin caídas.
+- `Vm::set_step_limit` y `Vm::clear_globals` para anfitriones que ejecutan código no confiable o crean VMs en bucle.
 - Job `audit` con `cargo deny` y comprobación de que no hay `unsafe` en `src/`.
 - [`docs/estabilidad.md`](estabilidad.md) y [`docs/especificacion.md`](especificacion.md).
 
@@ -40,8 +42,14 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 - **B-11:** `fetch` conserva las cabeceras repetidas en `header_values` y `cookies` (antes dos `Set-Cookie` se colapsaban en la última).
 - **S-09:** las respuestas de `fetch` mayores de 8 MiB ya no duplican el pico de memoria en `body`.
 
+### Seguridad
+
+- `cargo deny` queda limpio: `chrono`/`chrono-tz`, sin mantenimiento, se sustituyen por `jiff` (mismas zonas IANA y reglas de DST); `url` sube a 2.5.9 (RUSTSEC-2026-0592), `rustls` a 0.23.49 y `rustls-pemfile` se elimina en favor de `rustls-pki-types`.
+- `tools/test_install.py` ya no falla cuando la CI no configura una clave de firma: el caso de firma ausente se prueba sin borrar un archivo inexistente.
+
 ### Cambiado
 
+- `time.format` y `time.parse` usan `jiff` con la base de zonas incluida en el binario; el comportamiento (zonas IANA, offsets, DST) no cambia.
 - El código con muchos cierres es ~2× más rápido (200.000 cierres transitorios: de ~1,8 s a ~0,85 s) y sigue liberando memoria (~2 MB).
 - Los commits y las notas de release usan saltos de línea reales (D-03).
 
