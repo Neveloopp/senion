@@ -1,4 +1,4 @@
-# Progreso de la auditoría de Senion 1.0.0-beta.5
+# Progreso de la auditoría de Senion 1.0.0-beta.6
 
 ## Instrucciones permanentes
 
@@ -90,7 +90,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
 | G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
 | G-PERF | Puerta | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
-| G-RELEASE | Puerta | pendiente | | — | publicar el tag v1.0.0-beta.6 y verificar sus assets y firmas |
+| G-RELEASE | Puerta | completado | v1.0.0-beta.6 (`ad1ceed`) | workflow `Release` 49660565391 + verificación independiente | tag anotado; SHA-256, Ed25519, GPG, `install.sh`, `install.ps1` y `sen upgrade` verificados |
 
 ## Justificaciones y plan (pendiente de aprobación del usuario)
 
@@ -145,3 +145,4 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - CI: `tools/test_install.py` borraba `SHA256SUMS.ed25519` aunque no hubiera clave de firma; ahora usa `unlink(missing_ok=True)` y el caso de firma ausente se prueba igual. Reproducido sin `SENION_TEST_SIGNING_KEY` y verificado con y sin clave.
 - G-UNSAFE: `cargo-deny` fallaba por `chrono`/`chrono-tz` (RUSTSEC-2026-0543/0555), `url` 2.5.7 (RUSTSEC-2026-0592) y `rustls` 0.23.35 (RUSTSEC-2026-0285/0346/0348/0349). Migración a `jiff`, `url` 2.5.9, `rustls` 0.23.49 y `rustls-pki-types` para PEM. `cargo deny check advisories bans sources`: ok.
 - L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`. La implementación usa `jiff` con la base de zonas incluida en el binario (sustituye a `chrono`/`chrono-tz`, que quedaron sin mantenimiento).
+- G-RELEASE: tag anotado `v1.0.0-beta.6` sobre `ad1ceed`, publicado por el workflow `Release` 49660565391 (seis builds y `Publish release`, todo verde). Verificación independiente contra la release real: `sha256sum -c SHA256SUMS` (9/9), `openssl pkeyutl -verify` y `sen verify-release` para Ed25519, `gpg --verify` con la clave RSA 4096 `C76E ADD5 BCB9 81C8 FDB7 2356 8313 612A 81A6 B2EC`, `install.sh` con `SENION_REQUIRE_SIGNATURE=1` y `sen upgrade` instalando `sen 1.0.0-beta.6`. `install.ps1` publicado es byte a byte el mismo que pasó el smoke test del job `Build (windows-latest)`; el zip de Windows está íntegro y contiene `sen.exe` (no hay Windows/pwsh en este host para repetir la ejecución).
