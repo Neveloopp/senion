@@ -144,6 +144,38 @@ test("asignación compuesta e índices", fn()
     assert(m.b == 3)
 end)
 
+test("operaciones y asignación compuesta entre variables", fn()
+    a := 7
+    b := 5
+    assert(a + b == 12)
+    assert(a - b == 2)
+    assert(a * b == 35)
+    assert(a / b == 1.4)
+    assert(a > b)
+    assert(b < a)
+    assert(a == a)
+    assert(a != b)
+
+    texto := "ab"
+    sufijo := "cd"
+    assert(texto + sufijo == "abcd")
+
+    a += b
+    assert(a == 12)
+    a -= b
+    assert(a == 7)
+    a *= b
+    assert(a == 35)
+    texto += sufijo
+    assert(texto == "abcd")
+
+    faltan := attempt(fn()
+        x := 1
+        x += noExiste
+    end)
+    assert(faltan.ok == false)
+end)
+
 test("attempt captura errores", fn()
     resultado := attempt(fn()
         return 1 / 0

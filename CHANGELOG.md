@@ -51,7 +51,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 
 - `time.format` y `time.parse` usan `jiff` con la base de zonas incluida en el binario; el comportamiento (zonas IANA, offsets, DST) no cambia.
 - El código con muchos cierres es ~2× más rápido (200.000 cierres transitorios: de ~1,8 s a ~0,85 s) y sigue liberando memoria (~2 MB).
-- La aritmética entera normal vuelve a ser una operación nativa de `i64`: el camino rápido no asigna `BigInt` y solo promociona al desbordar. El bucle en función queda en ~2,4× CPython en la medición local (gate de CI: 4×).
+- La aritmética entera normal vuelve a ser una operación nativa de `i64`: el camino rápido no asigna `BigInt` y solo promociona al desbordar. Además, las operaciones y asignaciones compuestas entre dos variables se ejecutan en un solo opcode con cachés en línea (`GetBinaryVar`/`SetBinaryVar`); el bucle en función queda en ~1,9× CPython en la medición local (gate de CI: 4×).
 - Los commits y las notas de release usan saltos de línea reales (D-03).
 
 ### Documentación

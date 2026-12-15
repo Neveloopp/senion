@@ -84,6 +84,8 @@ impl FnCtx {
             pos,
             cache: std::cell::Cell::new(crate::value::NO_CACHE),
             cache2: std::cell::Cell::new(crate::value::NO_CACHE),
+            cache3: std::cell::Cell::new(crate::value::NO_CACHE),
+            cache4: std::cell::Cell::new(crate::value::NO_CACHE),
         });
         index
     }
@@ -336,6 +338,11 @@ impl Compiler {
                     if let ExprKind::Lit(lit) = &value.kind {
                         ctx.emit(
                             Op::SetBinaryConst(Rc::from(name.as_str()), code, to_const(lit)),
+                            target.pos,
+                        );
+                    } else if let ExprKind::Ident(rhs) = &value.kind {
+                        ctx.emit(
+                            Op::SetBinaryVar(Rc::from(name.as_str()), Rc::from(rhs.as_str()), code),
                             target.pos,
                         );
                     } else {
@@ -622,6 +629,16 @@ impl Compiler {
                         (ExprKind::Ident(name), ExprKind::Lit(lit)) => {
                             ctx.emit(
                                 Op::GetBinaryConst(Rc::from(name.as_str()), code, to_const(lit)),
+                                expr.pos,
+                            );
+                        }
+                        (ExprKind::Ident(left), ExprKind::Ident(right)) => {
+                            ctx.emit(
+                                Op::GetBinaryVar(
+                                    Rc::from(left.as_str()),
+                                    Rc::from(right.as_str()),
+                                    code,
+                                ),
                                 expr.pos,
                             );
                         }

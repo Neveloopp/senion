@@ -133,10 +133,14 @@ pub enum Op {
     Get(String),
     /// Read a variable and apply a binary operator with a constant.
     GetBinaryConst(Rc<str>, BinCode, Const),
+    /// Read two variables and apply a binary operator between them.
+    GetBinaryVar(Rc<str>, Rc<str>, BinCode),
     /// Apply a binary operator with a constant to the value on the stack.
     BinaryConst(BinCode, Const),
     /// Read, update with a constant and assign an existing variable.
     SetBinaryConst(Rc<str>, BinCode, Const),
+    /// Read a variable, update it with another variable and assign it.
+    SetBinaryVar(Rc<str>, Rc<str>, BinCode),
     Define(Rc<str>),
     Set(String),
     Pop,
@@ -208,6 +212,9 @@ pub struct Instr {
     pub cache: Cell<u64>,
     /// Second inline cache for instructions that resolve two variables.
     pub cache2: Cell<u64>,
+    /// Inline caches for the right-hand variable of fused two-variable ops.
+    pub cache3: Cell<u64>,
+    pub cache4: Cell<u64>,
 }
 
 #[derive(Clone, Debug)]

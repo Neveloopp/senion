@@ -18,6 +18,17 @@ test("aritmética promueve al desbordar i64", fn()
     assert(str(20 * 21 * 22) == "9240")
 end)
 
+test("asignación compuesta entre variables promueve al desbordar", fn()
+    max := 9223372036854775807
+    uno := 1
+    max += uno
+    assert(max == 9223372036854775808)
+    grande := 100000000000000000000
+    dos := 2
+    grande *= dos
+    assert(grande == 200000000000000000000)
+end)
+
 test("división, módulo y bit a bit con enteros grandes", fn()
     grande := 100000000000000000000
     assert(grande // 7 == 14285714285714285714)

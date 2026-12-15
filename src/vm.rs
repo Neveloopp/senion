@@ -612,6 +612,24 @@ impl Vm {
                     };
                     stack.push(result);
                 }
+                Op::GetBinaryVar(left_name, right_name, op) => {
+                    let left = vtry!(Env::get_cached2(
+                        &env,
+                        left_name,
+                        &instr.cache,
+                        &instr.cache2
+                    )
+                    .ok_or_else(|| { RuntimeError::new(format!("undefined name `{left_name}`")) }));
+                    let right =
+                        vtry!(
+                            Env::get_cached2(&env, right_name, &instr.cache3, &instr.cache4)
+                                .ok_or_else(|| {
+                                    RuntimeError::new(format!("undefined name `{right_name}`"))
+                                })
+                        );
+                    let result = vtry!(self.binary_value(*op, left, right));
+                    stack.push(result);
+                }
                 Op::BinaryConst(op, constant) => {
                     let left = pop!();
                     let result = match compare_const(*op, &left, constant) {
@@ -627,6 +645,23 @@ impl Vm {
                         Some(ordering) => Value::Bool(ordering),
                         None => vtry!(self.binary_value(*op, left, const_to_value(constant))),
                     };
+                    if !Env::set_cached2(&env, name, value, &instr.cache, &instr.cache2) {
+                        fail!(format!(
+                            "cannot assign to `{name}` because it is not defined; use `:=` to define it"
+                        ));
+                    }
+                }
+                Op::SetBinaryVar(name, rhs_name, op) => {
+                    let left = vtry!(Env::get_cached2(&env, name, &instr.cache, &instr.cache2)
+                        .ok_or_else(|| { RuntimeError::new(format!("undefined name `{name}`")) }));
+                    let right = vtry!(Env::get_cached2(
+                        &env,
+                        rhs_name,
+                        &instr.cache3,
+                        &instr.cache4
+                    )
+                    .ok_or_else(|| { RuntimeError::new(format!("undefined name `{rhs_name}`")) }));
+                    let value = vtry!(self.binary_value(*op, left, right));
                     if !Env::set_cached2(&env, name, value, &instr.cache, &instr.cache2) {
                         fail!(format!(
                             "cannot assign to `{name}` because it is not defined; use `:=` to define it"
