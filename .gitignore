@@ -3,3 +3,5 @@
 sen_modules/
 .env
 .DS_Store
+/fuzz/target
+/fuzz/artifacts

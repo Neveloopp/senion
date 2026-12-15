@@ -672,6 +672,14 @@ impl RangeValue {
     }
 }
 
+/// Upper bound for arbitrary-precision integer results. It keeps a single
+/// operation from allocating gigabytes; normal programs stay far below it.
+pub const MAX_BIGINT_BITS: u64 = 1_000_000;
+
+pub fn bigint_within_limit(value: &BigInt) -> bool {
+    value.bits() <= MAX_BIGINT_BITS
+}
+
 /// Normalize an arbitrary-precision integer back to the small representation
 /// whenever it fits, so normal programs never pay for BigInt allocation.
 pub fn bigint_value(value: BigInt) -> Value {

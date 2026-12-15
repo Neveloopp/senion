@@ -1,0 +1,28 @@
+[package]
+name = "senion-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.senion]
+path = ".."
+
+[[bin]]
+name = "fuzz_compile"
+path = "fuzz_targets/fuzz_compile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_run"
+path = "fuzz_targets/fuzz_run.rs"
+test = false
+doc = false
+bench = false

@@ -210,6 +210,9 @@ fn b_pow(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
                 .ok()
                 .filter(|exp| *exp <= 1_000_000)
                 .ok_or_else(|| RuntimeError::new("math.pow: exponent is too large"))?;
+            if base.bits().saturating_mul(exp as u64) > crate::value::MAX_BIGINT_BITS {
+                return Err(RuntimeError::new("math.pow: result is too large"));
+            }
             return Ok(crate::value::bigint_value(base.pow(exp)));
         }
     }
@@ -347,9 +350,15 @@ fn b_factorial(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             "math.factorial: expected a non-negative integer",
         ));
     }
+    if n > 20_000 {
+        return Err(RuntimeError::new("math.factorial: argument is too large"));
+    }
     let mut result = num_bigint::BigInt::from(1);
     while n > 1 {
         result *= num_bigint::BigInt::from(n);
+        if !crate::value::bigint_within_limit(&result) {
+            return Err(RuntimeError::new("math.factorial: result is too large"));
+        }
         n -= 1;
     }
     Ok(crate::value::bigint_value(result))

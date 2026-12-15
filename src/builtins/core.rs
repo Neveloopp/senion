@@ -95,6 +95,9 @@ fn b_int(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         Value::Bool(b) => Value::Int(*b as i64),
         Value::Text(text) => {
             let trimmed = text.trim().replace('_', "");
+            if trimmed.len() > 10_000 {
+                return Err(RuntimeError::new("int: text is too long"));
+            }
             match trimmed.parse::<i64>() {
                 Ok(value) => Value::Int(value),
                 Err(_) => match trimmed.parse::<num_bigint::BigInt>() {

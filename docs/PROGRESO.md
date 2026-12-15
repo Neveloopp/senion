@@ -84,7 +84,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | D-02 | — | completado | (commit D) | CHANGELOG | afirmación corregida |
 | D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
-| G-FUZZ | Puerta | parcial | (commit G-FUZZ) | `tools/fuzz_smoke.py` | humo en CI; cargo-fuzz real pendiente |
+| G-FUZZ | Puerta | completado | (commit G-FUZZ) | `fuzz/` + `tools/fuzz_smoke.py` | cargo-fuzz real: 1.729.144 + 251.175 entradas sin caídas |
 | G-UNSAFE | Puerta | completado | (commit G-UNSAFE) | CI `audit` | 0 `unsafe`, cargo-deny |
 | G-LOCK | Puerta | completado | (commit S-02) | `tools/test_upgrade.py` | releases firmadas y verificadas por instaladores y `sen upgrade` |
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
@@ -109,7 +109,7 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - **S-02 / G-LOCK:** resuelto con Ed25519 (`SHA256SUMS.ed25519`, clave embebida en `sen` e instaladores) y firma GPG adicional (`SHA256SUMS.asc`). `sen upgrade` verifica firma y hash del instalador antes de ejecutarlo. Pruebas: `tools/test_install.py`, `tools/test_upgrade.py`.
 - **L-02, L-03, L-04, L-06, L-07, L-08, L-10, L-11:** funcionalidad nueva (fechas con zona, regex, `format`, llamada opcional, enteros grandes, errores estructurados, estáticos componibles, keep-alive/TLS de servidor).
 - **L-05 (módulos con espacios de nombres):** cambio de lenguaje grande; `use` es inclusión textual.
-- **G-FUZZ:** `tools/fuzz_smoke.py` cubre el humo en CI; falta `cargo-fuzz`/AFL real con corpus.
+- **G-FUZZ:** completado con `cargo-fuzz`; `tools/fuzz_smoke.py` sigue en CI. Campaña: 1.729.144 entradas en `fuzz_compile` y 251.175 en `fuzz_run` sin caídas. Hallazgos corregidos: pila por defecto en recursión profunda (objetivo con profundidad limitada) y operaciones BigInt sin cota (límite de 1.000.000 de bits, literales de 10.000 dígitos y exponente acotado).
 
 ## Registro
 
@@ -139,6 +139,7 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - L-03: nuevo espacio `regex` (`is_match`, `find`, `find_all`, `captures`, `replace`, `replace_first`, `split`) con el crate `regex` (tiempo lineal, sin backtracking). Pruebas en `tests/text.test.sen`.
 - L-10: nuevo `Value::NativeClosure` (función nativa con estado capturado) y `web.static(raíz)`, que devuelve un handler de estáticos componible con rutas API. `web.serve_static` ya no guarda la raíz en variables globales `%static`. Prueba en `tools/test_http.py`.
 - L-07: `Value::BigInt` (`num-bigint`) con promoción automática al desbordar i64; literales, aritmética, bits, comparaciones, `json`, `int()`, `float()`, `math.abs/pow/factorial` y `lists.sum` conservan la precisión. Los valores que caben siguen siendo `Int(i64)`. Pruebas en `tests/bigint.test.sen`.
+- G-FUZZ: objetivos `fuzz_compile` y `fuzz_run` con corpus semilla versionado. Se añadieron `Vm::set_step_limit` y `Vm::clear_globals` para anfitriones con código no confiable y VMs en bucle. Pruebas de regresión de los límites BigInt en `tests/bigint.test.sen`.
 - L-05: `export fn`/`export x := ...` y `use "archivo" as nombre`: el módulo se evalúa en un ámbito aislado y devuelve un mapa con sus exportaciones (o los nombres públicos si no hay `export`). `use` simple conserva la inclusión textual. Pruebas en `tests/modules.test.sen`.
 - L-11: `web.serve` mantiene conexiones HTTP/1.1 (keep-alive y pipeline), respeta HTTP/1.0 y acepta `tls: {cert, key}` para HTTPS. Los workers escriben las respuestas (solo bytes cruzan hilos), así un cliente lento no bloquea la VM. Pruebas de keep-alive, pipeline, HTTP/1.0 y TLS en `tools/test_http.py`.
 - L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`.

@@ -569,7 +569,7 @@ impl Lexer {
                             start,
                         ));
                     }
-                    if digits.len() > 100_000 {
+                    if digits.len() > 10_000 {
                         return Err(Diagnostic::error("integer literal is too long", start));
                     }
                     return match i64::from_str_radix(&digits, radix) {
@@ -633,7 +633,7 @@ impl Lexer {
             raw.parse::<f64>()
                 .map(TokenKind::Float)
                 .map_err(|_| Diagnostic::error("invalid float literal", start))
-        } else if raw.len() > 100_000 {
+        } else if raw.len() > 10_000 {
             Err(Diagnostic::error("integer literal is too long", start))
         } else {
             match raw.parse::<i64>() {

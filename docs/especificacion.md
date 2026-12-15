@@ -76,7 +76,7 @@ Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples 
 - Enteros y floats se comparan numéricamente (`1 == 1.0`).
 - `/` siempre devuelve `float`; `//` redondea hacia abajo; `%` sigue el signo del divisor.
 - `and`, `or` y `not` devuelven `bool`. `??` sustituye `nil` y campos/índices ausentes.
-- Los enteros son `i64` y promueven a precisión arbitraria en cuanto el resultado no cabe; no hay desbordamiento observable. Los literales enteros y los números JSON grandes usan la misma representación.
+- Los enteros son `i64` y promueven a precisión arbitraria en cuanto el resultado no cabe; no hay desbordamiento observable. Los literales enteros y los números JSON grandes usan la misma representación. Límites: 10.000 dígitos por literal, 1.000.000 de bits por resultado y exponente máximo 1.000.000; superarlos es un error de runtime, no un pánico.
 
 ## Ámbito
 

@@ -56,6 +56,9 @@ pub struct Vm {
     /// Approximate amount of allocation work since the last cycle collection.
     cycle_work: usize,
     rng_state: u64,
+    /// Optional instruction budget. `None` means unlimited; fuzzing and
+    /// untrusted automation can set it to bound runaway programs.
+    step_limit: Option<u64>,
     pub started: Instant,
 }
 
@@ -95,10 +98,26 @@ impl Vm {
             env_pool: Vec::new(),
             cycle_work: 0,
             rng_state: if seed == 0 { 0x9e3779b97f4a7c15 } else { seed },
+            step_limit: None,
             started: Instant::now(),
         };
         crate::builtins::install(&mut vm);
         vm
+    }
+
+    /// Bound the number of bytecode instructions this VM may execute.
+    /// `None` restores unlimited execution (the default).
+    pub fn set_step_limit(&mut self, steps: Option<u64>) {
+        self.step_limit = steps;
+    }
+
+    /// Drop global bindings so top-level closures no longer form a cycle with
+    /// the root environment. Long-lived processes do not need this; embedders
+    /// that create and release VMs in a loop do.
+    pub fn clear_globals(&mut self) {
+        self.active_envs.clear();
+        self.pinned.clear();
+        self.root.borrow_mut().vars.clear();
     }
 
     pub fn run_image(&mut self, image: ProgramImage) -> VResult<Value> {
@@ -523,6 +542,18 @@ impl Vm {
         let mut pc = 0usize;
 
         while pc < proto.code.len() {
+            if let Some(remaining) = &mut self.step_limit {
+                if *remaining == 0 {
+                    let mut frame =
+                        RuntimeError::at("execution step limit exceeded", proto.code[pc].pos);
+                    frame.frames.push(TraceFrame {
+                        function: proto.name.clone(),
+                        pos: Some(proto.code[pc].pos),
+                    });
+                    return Err(frame);
+                }
+                *remaining -= 1;
+            }
             let instr = &proto.code[pc];
             let pos = instr.pos;
             let mut jump_to: Option<usize> = None;
@@ -1408,6 +1439,21 @@ fn int_operands(left: &Value, right: &Value) -> Option<(BigInt, BigInt)> {
     Some((left.as_bigint()?, right.as_bigint()?))
 }
 
+fn check_bigint(value: BigInt) -> VResult<Value> {
+    if crate::value::bigint_within_limit(&value) {
+        Ok(crate::value::bigint_value(value))
+    } else {
+        Err(RuntimeError::new("integer result is too large"))
+    }
+}
+
+fn checked_mul(a: &BigInt, b: &BigInt) -> VResult<BigInt> {
+    if a.bits().saturating_add(b.bits()) > crate::value::MAX_BIGINT_BITS {
+        return Err(RuntimeError::new("integer result is too large"));
+    }
+    Ok(a * b)
+}
+
 fn subtract_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
@@ -1415,7 +1461,7 @@ fn subtract_values(left: Value, right: Value) -> VResult<Value> {
         ))),
         (left, right) => {
             if let Some((a, b)) = int_operands(&left, &right) {
-                return Ok(crate::value::bigint_value(a - b));
+                return check_bigint(a - b);
             }
             let (a, b) = numeric_pair(left, right, "subtraction")?;
             Ok(Value::Float(a - b))
@@ -1441,6 +1487,9 @@ fn bitwise_values(left: Value, right: Value, op: BinCode) -> VResult<Value> {
                 return Err(RuntimeError::new("shift amount is too large"));
             }
             if op == BinCode::ShiftLeft {
+                if a.bits().saturating_add(shift as u64) > crate::value::MAX_BIGINT_BITS {
+                    return Err(RuntimeError::new("shift result is too large"));
+                }
                 a << shift
             } else {
                 a >> shift
@@ -1458,7 +1507,7 @@ fn add_values(left: Value, right: Value) -> VResult<Value> {
         ))),
         (left @ (Value::Int(_) | Value::BigInt(_)), right @ (Value::Int(_) | Value::BigInt(_))) => {
             let (a, b) = int_operands(&left, &right).expect("integer operands");
-            Ok(crate::value::bigint_value(a + b))
+            check_bigint(a + b)
         }
         (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 + b)),
         (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a + b as f64)),
@@ -1497,7 +1546,7 @@ fn multiply_values(left: Value, right: Value) -> VResult<Value> {
         ))),
         (left @ (Value::Int(_) | Value::BigInt(_)), right @ (Value::Int(_) | Value::BigInt(_))) => {
             let (a, b) = int_operands(&left, &right).expect("integer operands");
-            Ok(crate::value::bigint_value(a * b))
+            check_bigint(checked_mul(&a, &b)?)
         }
         (Value::BigInt(a), Value::Float(b)) => {
             Ok(Value::Float(a.to_f64().unwrap_or(f64::INFINITY) * b))
@@ -1630,7 +1679,10 @@ fn pow_values(left: Value, right: Value) -> VResult<Value> {
             .to_u32()
             .filter(|exp| *exp <= 1_000_000)
             .ok_or_else(|| RuntimeError::new("exponent is too large"))?;
-        return Ok(crate::value::bigint_value(a.pow(exp)));
+        if a.bits().saturating_mul(exp as u64) > crate::value::MAX_BIGINT_BITS {
+            return Err(RuntimeError::new("exponentiation result is too large"));
+        }
+        return check_bigint(a.pow(exp));
     }
     let (a, b) = numeric_pair(left, right, "exponentiation")?;
     let result = a.powf(b);
@@ -1769,6 +1821,22 @@ mod tests {
             env: env.clone(),
             protos: Rc::new(Vec::new()),
         }))
+    }
+
+    #[test]
+    fn step_limit_stops_runaway_loops() {
+        let loaded = crate::loader::load_source(
+            "<test>",
+            "while true do\n    x := 1\nend\n",
+            std::path::Path::new("."),
+        )
+        .unwrap_or_else(|failure| panic!("source compiles: {}", failure.render()));
+        let image =
+            crate::compiler::compile_program(&loaded.program, loaded.sources, false).unwrap();
+        let mut vm = Vm::new();
+        vm.set_step_limit(Some(100));
+        let error = vm.run_image(image).expect_err("loop must be stopped");
+        assert!(error.message.contains("step limit"));
     }
 
     #[test]

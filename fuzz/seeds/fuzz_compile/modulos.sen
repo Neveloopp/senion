@@ -1,0 +1,3 @@
+export fn doble(x)
+    return x * 2
+end

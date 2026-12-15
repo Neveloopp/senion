@@ -1,0 +1,4 @@
+when [1, 2, 3]
+case [primero, ...resto] then echo(primero)
+otherwise echo(nil)
+end

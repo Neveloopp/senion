@@ -1,0 +1,4 @@
+datos := {nombre: "Ana", valores: [1, 2, 3]}
+for par in datos do
+    echo(par)
+end

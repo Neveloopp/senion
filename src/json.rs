@@ -195,6 +195,9 @@ impl Parser {
                 .map(Value::Float)
                 .map_err(|_| format!("invalid JSON number `{raw}`"))
         } else {
+            if raw.len() > 10_000 {
+                return Err("JSON integer is too long".into());
+            }
             match raw.parse::<i64>() {
                 Ok(value) => Ok(Value::Int(value)),
                 Err(_) => raw

@@ -77,6 +77,20 @@ tests/core.test.sen
 
 El código de salida es `0` si todo pasa y `1` si hay fallos, errores de compilación o archivos de prueba que no se pueden cargar. Esto lo hace apto para CI.
 
+## Fuzzing
+
+Además del humo de `tools/fuzz_smoke.py`, el repositorio incluye objetivos de
+`cargo-fuzz` en `fuzz/`:
+
+```bash
+cargo +nightly fuzz run fuzz_compile fuzz/seeds/fuzz_compile -- -max_total_time=300
+cargo +nightly fuzz run fuzz_run fuzz/seeds/fuzz_run -- -max_total_time=300
+```
+
+`fuzz_compile` cubre lexer, parser, módulos y compilador; `fuzz_run` ejecuta el
+bytecode con presupuesto de instrucciones y sin natives bloqueantes. Los
+detalles y el corpus están en `fuzz/README.md`.
+
 ## Estructura recomendada
 
 ```

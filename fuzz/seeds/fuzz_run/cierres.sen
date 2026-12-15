@@ -1,0 +1,9 @@
+fn contador()
+    n := 0
+    return fn()
+        n += 1
+        return n
+    end
+end
+c := contador()
+echo(c(), c())

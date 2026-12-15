@@ -384,6 +384,9 @@ fn b_sum(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     if is_float {
         Ok(Value::Float(float_sum))
     } else if let Some(sum) = big_sum {
+        if !crate::value::bigint_within_limit(&sum) {
+            return Err(RuntimeError::new("lists.sum: result is too large"));
+        }
         Ok(crate::value::bigint_value(sum))
     } else {
         Ok(crate::value::bigint_value(num_bigint::BigInt::from(
