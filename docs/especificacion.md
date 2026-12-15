@@ -10,6 +10,7 @@ Los terminales entre comillas son tokens literales; `newline` separa sentencias.
 program      = { stmt } ;
 stmt         = fn_def | shape_def | define | assign | when_stmt | while_stmt
              | for_stmt | return_stmt | break_stmt | continue_stmt | use_stmt
+             | export_stmt
              | expr_stmt ;
 
 fn_def       = "fn" IDENT "(" [ params ] ")" newline block "end" ;
@@ -23,6 +24,7 @@ assign       = target ( "=" | "+=" | "-=" | "*=" | "/=" | "//=" | "%=" | "**="
                       | "|=" | "^=" | "&=" | "<<=" | ">>=" ) expr ;
 target       = IDENT | postfix "[" expr "]" | postfix "." IDENT ;
 use_stmt     = "use" ( STRING | IDENT ) [ "as" IDENT ] ;
+export_stmt  = "export" ( fn_def | define ) ;
 
 when_stmt    = "when" expr "then" newline block
                { "elsewhen" expr "then" newline block }
@@ -81,7 +83,7 @@ Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples 
 - Un `fn` crea un nuevo ámbito; los cierres capturan las variables de los ámbitos que envuelven.
 - Un `for` crea un ámbito **por iteración**: capturar la variable de bucle da un valor distinto por iteración.
 - Un `while` no crea un ámbito por iteración; una variable definida fuera y modificada dentro es compartida.
-- `use` es inclusión textual: el código importado comparte el espacio global. `use nombre as alias` solo abrevia nombres globales.
+- `use "ruta"` es inclusión textual: el código importado comparte el espacio global. `use "ruta" as alias` evalúa el módulo en un ámbito aislado y devuelve un mapa con sus exportaciones (`export`, o los nombres públicos de primer nivel si no hay ninguna). `use nombre as alias` con un espacio integrado equivale a `alias := nombre`.
 - Definir un nombre ya existente en el mismo ámbito lo reemplaza.
 
 ## Errores

@@ -108,6 +108,8 @@ use "saludos"
 echo(saludar("Ana"))
 ```
 
+También puedes aislarlo en un espacio de nombres: `use "saludos" as saludos` y después `saludos.saludar("Ana")`. El paquete expone lo que declara con `export` (o sus nombres públicos de primer nivel).
+
 `use "saludos"` busca primero una ruta relativa, después `sen_modules/saludos/` en el directorio actual y sus ancestros. El cargador prueba, en orden:
 
 1. `sen_modules/saludos` (archivo exacto);

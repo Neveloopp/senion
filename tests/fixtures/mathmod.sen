@@ -1,0 +1,11 @@
+export fn doble(x)
+    return x * 2
+end
+
+export PI := 3.14
+
+_secreto := 9
+
+fn auxiliar(x)
+    return x + 1
+end

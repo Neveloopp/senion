@@ -575,7 +575,38 @@ Reglas del cargador:
 5. Cada archivo se expande una sola vez por programa.
 6. Un ciclo de imports produce un error de compilación con la cadena de archivos.
 
-Los módulos comparten el mismo espacio de nombres global; no hay `export` ni `import as` para archivos. Cualquier nombre global, en cambio, se puede abreviar con `use ... as`:
+Con `use "ruta"` el módulo comparte el espacio de nombres global. Si quieres aislarlo, usa la forma con alias: `use "ruta" as nombre` evalúa el módulo en su propio ámbito y devuelve un mapa con sus exportaciones, sin contaminar los nombres del programa.
+
+```senion no-check
+use "./lib/saludos.sen" as saludos
+
+echo(saludos.saludar("Ana"))
+```
+
+El módulo declara lo que expone con `export`:
+
+```senion no-check
+export fn saludar(nombre)
+    return "hola " + nombre
+end
+
+export VERSION := "1.0"
+
+# Sin export: queda privado dentro del módulo.
+fn auxiliar(x)
+    return x + 1
+end
+```
+
+Reglas de exportación:
+
+- Si el módulo tiene alguna declaración `export`, solo esos nombres aparecen en el mapa.
+- Si no tiene ninguna, se exportan sus funciones y variables de primer nivel, salvo las que empiezan por `_`.
+- Con `use "ruta"` (sin alias), `export` no cambia nada: todo se incluye como antes.
+
+Cada `use "ruta" as alias` evalúa el módulo en su punto de importación; sus funciones conservan el ámbito del módulo, así que pueden usar sus propias funciones y variables privadas. Un ciclo de imports sigue siendo un error.
+
+Cualquier espacio integrado también se puede abreviar con `use ... as`:
 
 ```senion
 use fetch as f
@@ -585,7 +616,7 @@ datos := f.get_json("https://example.com/api")
 firma := c.hmac_sha256("clave", "mensaje")
 ```
 
-`use nombre as alias` equivale a `alias := nombre`. Sirve sobre todo para los espacios integrados (`fetch`, `ws`, `crypto`, `http`, `web`, `text`, ...). No se puede aplicar a una ruta de archivo: `use "./lib.sen" as lib` es un error de compilación, porque los módulos de archivo se expanden en el mismo espacio de nombres.
+`use nombre as alias` equivale a `alias := nombre` cuando `nombre` es un espacio integrado (`fetch`, `ws`, `crypto`, `http`, `web`, `text`, ...).
 
 ## Errores, `attempt` y `assert`
 

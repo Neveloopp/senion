@@ -239,6 +239,7 @@ impl Parser {
                 })
             }
             TokenKind::Use => self.use_stmt(),
+            TokenKind::Export => self.export_stmt(),
             TokenKind::End => Err(self.error("unexpected `end`; no block is open")),
             TokenKind::Elsewhen => {
                 Err(self.error("unexpected `elsewhen`; it must follow a `when` branch"))
@@ -472,6 +473,27 @@ impl Parser {
         let value = if has_value { Some(self.expr()?) } else { None };
         Ok(Stmt {
             kind: StmtKind::Return(value),
+            pos,
+        })
+    }
+
+    fn export_stmt(&mut self) -> PResult<Stmt> {
+        let pos = self.pos();
+        self.bump();
+        let inner = if matches!(self.kind(), TokenKind::Fn) {
+            self.fn_decl()?
+        } else {
+            let stmt = self.expr_stmt()?;
+            if !matches!(stmt.kind, StmtKind::Define { .. }) {
+                return Err(Diagnostic::error(
+                    "`export` must be followed by `fn nombre(...)` or `nombre := valor`",
+                    pos,
+                ));
+            }
+            stmt
+        };
+        Ok(Stmt {
+            kind: StmtKind::Export(Box::new(inner)),
             pos,
         })
     }

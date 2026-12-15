@@ -69,7 +69,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-02 | — | completado | (commit L-02) | `tests/core.test.sen` | zonas IANA y desplazamientos fijos |
 | L-03 | — | completado | (commit L-03) | `tests/text.test.sen` | espacio `regex` con motor lineal |
 | L-04 | — | completado | (commit L-04) | `tests/core.test.sen` | `format` usa la misma conversión que la interpolación |
-| L-05 | — | pendiente | | — | `export`/espacios de nombres por archivo |
+| L-05 | — | completado | (commit L-05) | `tests/modules.test.sen` | `export` y `use "archivo" as nombre` |
 | L-06 | — | completado | (commit L-06) | `tests/core.test.sen` | `f?.(...)` con cortocircuito |
 | L-07 | — | pendiente | | — | enteros grandes |
 | L-08 | — | completado | (commit L-08) | `tests/core.test.sen` | `attempt` devuelve `error_info` estructurado |
@@ -138,5 +138,6 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - L-08: `attempt` añade `error_info` con `kind`, `message`, `file`, `line` y `trace` estructurados, sin romper `error` textual. También se corrigió `return a op b`, que devolvía el error sin posición ni traza. Prueba en `tests/core.test.sen`.
 - L-03: nuevo espacio `regex` (`is_match`, `find`, `find_all`, `captures`, `replace`, `replace_first`, `split`) con el crate `regex` (tiempo lineal, sin backtracking). Pruebas en `tests/text.test.sen`.
 - L-10: nuevo `Value::NativeClosure` (función nativa con estado capturado) y `web.static(raíz)`, que devuelve un handler de estáticos componible con rutas API. `web.serve_static` ya no guarda la raíz en variables globales `%static`. Prueba en `tools/test_http.py`.
+- L-05: `export fn`/`export x := ...` y `use "archivo" as nombre`: el módulo se evalúa en un ámbito aislado y devuelve un mapa con sus exportaciones (o los nombres públicos si no hay `export`). `use` simple conserva la inclusión textual. Pruebas en `tests/modules.test.sen`.
 - L-11: `web.serve` mantiene conexiones HTTP/1.1 (keep-alive y pipeline), respeta HTTP/1.0 y acepta `tls: {cert, key}` para HTTPS. Los workers escriben las respuestas (solo bytes cruzan hilos), así un cliente lento no bloquea la VM. Pruebas de keep-alive, pipeline, HTTP/1.0 y TLS en `tools/test_http.py`.
 - L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`.

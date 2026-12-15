@@ -97,6 +97,27 @@ fn load_file(
     context: &mut Context,
     stack: &mut Vec<PathBuf>,
 ) -> Result<Program, Diagnostic> {
+    load_file_inner(path, origin, context, stack, false)
+}
+
+/// Load a module for a namespaced import. It is evaluated at its import site,
+/// so it does not collapse into the "already included" empty program.
+fn load_file_fresh(
+    path: &Path,
+    origin: Option<Pos>,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+) -> Result<Program, Diagnostic> {
+    load_file_inner(path, origin, context, stack, true)
+}
+
+fn load_file_inner(
+    path: &Path,
+    origin: Option<Pos>,
+    context: &mut Context,
+    stack: &mut Vec<PathBuf>,
+    fresh: bool,
+) -> Result<Program, Diagnostic> {
     let canonical = path.canonicalize().map_err(|error| {
         Diagnostic::error(
             format!("could not open module `{}`: {error}", path.display()),
@@ -114,7 +135,7 @@ fn load_file(
             origin,
         ));
     }
-    if context.loaded.contains(&canonical) {
+    if !fresh && context.loaded.contains(&canonical) {
         return Ok(Program { stmts: Vec::new() });
     }
     let text = std::fs::read_to_string(&canonical).map_err(|error| {
@@ -123,7 +144,9 @@ fn load_file(
             origin,
         )
     })?;
-    context.loaded.insert(canonical.clone());
+    if !fresh {
+        context.loaded.insert(canonical.clone());
+    }
     stack.push(canonical.clone());
     let base_dir = canonical.parent().unwrap_or_else(|| Path::new("."));
     let result = load_parsed_text(
@@ -161,6 +184,76 @@ fn load_parsed_text(
     Ok(Program { stmts })
 }
 
+/// Build `alias := (fn() ...module... return {exports} end)()` for
+/// `use "module.sen" as alias`. The wrapper isolates module globals in a
+/// closure and only the exported names cross the boundary.
+fn namespaced_module(alias: String, mut body: Vec<Stmt>, pos: Pos) -> Vec<Stmt> {
+    let exports = module_exports(&body);
+    let entries = exports
+        .into_iter()
+        .map(|name| {
+            let ident = Expr::new(ExprKind::Ident(name.clone()), pos);
+            (name, ident)
+        })
+        .collect();
+    body.push(Stmt {
+        kind: StmtKind::Return(Some(Expr::new(ExprKind::Map(entries), pos))),
+        pos,
+    });
+    let lambda = Expr::new(
+        ExprKind::Lambda {
+            params: Vec::new(),
+            body,
+        },
+        pos,
+    );
+    let call = Expr::new(
+        ExprKind::Call {
+            callee: Box::new(lambda),
+            args: Vec::new(),
+        },
+        pos,
+    );
+    vec![Stmt {
+        kind: StmtKind::Define {
+            target: Pattern::new(PatternKind::Bind(alias), pos),
+            value: call,
+        },
+        pos,
+    }]
+}
+
+fn declared_name(stmt: &Stmt) -> Option<String> {
+    match &stmt.kind {
+        StmtKind::Fn { name, .. } => Some(name.clone()),
+        StmtKind::Define { target, .. } => match &target.kind {
+            PatternKind::Bind(name) => Some(name.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn module_exports(stmts: &[Stmt]) -> Vec<String> {
+    let explicit: Vec<String> = stmts
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::Export(inner) => declared_name(inner),
+            _ => None,
+        })
+        .collect();
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    // Modules without `export` expose their top-level functions and values,
+    // except the conventional `_private` names.
+    stmts
+        .iter()
+        .filter_map(declared_name)
+        .filter(|name| !name.starts_with('_'))
+        .collect()
+}
+
 fn expand_stmts(
     stmts: Vec<Stmt>,
     base_dir: &Path,
@@ -184,24 +277,15 @@ fn expand_stmt(
     match stmt.kind {
         StmtKind::Use { path, alias } => {
             let resolved = resolve_module(&path, base_dir);
-            if let Some(alias) = alias {
+            if let Some(alias) = &alias {
                 if resolved.is_none() && is_native_module_name(&path) {
                     return Ok(vec![Stmt {
                         kind: StmtKind::Define {
-                            target: Pattern::new(PatternKind::Bind(alias), pos),
+                            target: Pattern::new(PatternKind::Bind(alias.clone()), pos),
                             value: Expr::new(ExprKind::Ident(path), pos),
                         },
                         pos,
                     }]);
-                }
-                if resolved.is_some() {
-                    return Err(Diagnostic::error(
-                        format!("`use ... as` cannot alias the file module `{path}`"),
-                        pos,
-                    )
-                    .with_hint(
-                        "aliasing is only available for built-in namespaces, e.g. `use fetch as f`",
-                    ));
                 }
             }
             let target = resolved.ok_or_else(|| {
@@ -215,8 +299,23 @@ fn expand_stmt(
                     base_dir.display()
                 ))
             })?;
+            if let Some(alias) = alias {
+                let loaded = load_file_fresh(&target, Some(pos), context, stack)?;
+                return Ok(namespaced_module(alias, loaded.stmts, pos));
+            }
             let loaded = load_file(&target, Some(pos), context, stack)?;
             Ok(loaded.stmts)
+        }
+        StmtKind::Export(inner) => {
+            let inner = *inner;
+            let expanded = expand_stmt(inner, base_dir, context, stack)?;
+            Ok(expanded
+                .into_iter()
+                .map(|stmt| Stmt {
+                    kind: StmtKind::Export(Box::new(stmt)),
+                    pos,
+                })
+                .collect())
         }
         StmtKind::Fn { name, params, body } => {
             let body = expand_stmts(body, base_dir, context, stack)?;

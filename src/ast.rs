@@ -40,6 +40,9 @@ pub enum StmtKind {
     Return(Option<Expr>),
     Break,
     Continue,
+    /// A declaration marked with `export`. Namespaced imports expose it;
+    /// with a plain textual `use` it behaves like the inner statement.
+    Export(Box<Stmt>),
     /// Compile-time module include. The loader expands it before compilation.
     /// A built-in namespace can be bound to a shorter name with `use x as y`.
     Use {

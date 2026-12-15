@@ -1,0 +1,23 @@
+use "fixtures/mathmod.sen" as mm
+use "fixtures/simple.sen" as simple
+use "fixtures/plain.sen"
+
+test("módulos con export y espacio de nombres", fn()
+    assert(mm.doble(4) == 8)
+    assert(mm.PI == 3.14)
+    # Solo lo exportado cruza la frontera del módulo.
+    assert(mm?._secreto == nil)
+    assert(mm?.auxiliar == nil)
+    ausente := attempt(fn() return auxiliar(1) end)
+    assert(ausente.ok == false)
+end)
+
+test("módulos sin export exponen sus nombres públicos", fn()
+    assert(simple.suma(2, 3) == 5)
+    assert(simple.valor == 7)
+    assert(simple?._oculto == nil)
+end)
+
+test("use simple sigue incluyendo los export", fn()
+    assert(saludar("Ana") == "hola Ana")
+end)

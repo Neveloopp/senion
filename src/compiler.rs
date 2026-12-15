@@ -251,6 +251,9 @@ impl Compiler {
                     ctx.emit(Op::Lit(Const::Nil), pos);
                 }
             }
+            StmtKind::Export(inner) => {
+                self.stmt(ctx, inner, want_value)?;
+            }
             StmtKind::Use { path, .. } => {
                 return Err(Diagnostic::error(
                     format!("module `{path}` was not loaded before compilation"),
