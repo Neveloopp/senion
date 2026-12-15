@@ -71,7 +71,8 @@ jobs:
       - name: cargo-deny
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          arguments: advisories bans sources
+          command: check
+          command-arguments: advisories bans sources
 
   language:
     name: Language suite
