@@ -271,8 +271,10 @@ test("operadores bit a bit", fn()
     x &= 8
     assert(x == 8)
 
+    # Los desplazamientos grandes promueven a entero arbitrario.
+    assert((1 << 64) == 18446744073709551616)
     malo := attempt(fn()
-        return 1 << 64
+        return 1 << 1000001
     end)
     assert(malo.ok == false)
     noInt := attempt(fn()

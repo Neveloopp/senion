@@ -1,6 +1,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use num_bigint::BigInt;
+
 use crate::ast::BinOp;
 use crate::diag::{Pos, SourceMap};
 
@@ -44,6 +46,7 @@ pub enum Const {
     Nil,
     Bool(bool),
     Int(i64),
+    BigInt(Rc<BigInt>),
     Float(f64),
     Text(String),
 }

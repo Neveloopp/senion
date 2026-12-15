@@ -6,6 +6,7 @@ use std::str::FromStr;
 
 use chrono::{DateTime, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
+use num_traits::Signed;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +15,9 @@ use crate::diag::{RuntimeError, VResult};
 use crate::value::{IterState, Value};
 use crate::vm::Vm;
 
-use super::helpers::{arity, int_arg, namespace, native, number_arg, optional_int, optional_text, text_arg};
+use super::helpers::{
+    arity, int_arg, namespace, native, number_arg, optional_int, optional_text, text_arg,
+};
 use super::Globals;
 
 pub fn install(env: &mut Globals) {
@@ -109,10 +112,10 @@ fn math_namespace() -> Value {
 fn b_abs(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "math.abs")?;
     match &args[0] {
-        Value::Int(n) => n
-            .checked_abs()
-            .map(Value::Int)
-            .ok_or_else(|| RuntimeError::new("math.abs: integer overflow")),
+        Value::Int(n) => Ok(crate::value::bigint_value(num_bigint::BigInt::from(
+            n.unsigned_abs(),
+        ))),
+        Value::BigInt(n) => Ok(crate::value::bigint_value(n.abs())),
         Value::Float(f) => Ok(Value::Float(f.abs())),
         other => Err(RuntimeError::new(format!(
             "math.abs: expected a number, got {}",
@@ -201,24 +204,22 @@ fn b_sqrt(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 
 fn b_pow(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "math.pow")?;
-    match (&args[0], &args[1]) {
-        (Value::Int(base), Value::Int(exp)) if *exp >= 0 => {
-            let exp = u32::try_from(*exp)
-                .map_err(|_| RuntimeError::new("math.pow: exponent is too large"))?;
-            base.checked_pow(exp)
-                .map(Value::Int)
-                .ok_or_else(|| RuntimeError::new("math.pow: integer overflow"))
+    if let (Some(base), Some(exp)) = (args[0].as_bigint(), args[1].as_bigint()) {
+        if !exp.is_negative() {
+            let exp = u32::try_from(exp)
+                .ok()
+                .filter(|exp| *exp <= 1_000_000)
+                .ok_or_else(|| RuntimeError::new("math.pow: exponent is too large"))?;
+            return Ok(crate::value::bigint_value(base.pow(exp)));
         }
-        _ => {
-            let base = number_arg(args, 0, "math.pow")?;
-            let exp = number_arg(args, 1, "math.pow")?;
-            let result = base.powf(exp);
-            if result.is_nan() {
-                Err(RuntimeError::new("math.pow: result is not a real number"))
-            } else {
-                Ok(Value::Float(result))
-            }
-        }
+    }
+    let base = number_arg(args, 0, "math.pow")?;
+    let exp = number_arg(args, 1, "math.pow")?;
+    let result = base.powf(exp);
+    if result.is_nan() {
+        Err(RuntimeError::new("math.pow: result is not a real number"))
+    } else {
+        Ok(Value::Float(result))
     }
 }
 
@@ -346,14 +347,12 @@ fn b_factorial(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             "math.factorial: expected a non-negative integer",
         ));
     }
-    let mut result: i64 = 1;
+    let mut result = num_bigint::BigInt::from(1);
     while n > 1 {
-        result = result
-            .checked_mul(n)
-            .ok_or_else(|| RuntimeError::new("math.factorial: integer overflow"))?;
+        result *= num_bigint::BigInt::from(n);
         n -= 1;
     }
-    Ok(Value::Int(result))
+    Ok(crate::value::bigint_value(result))
 }
 
 fn b_hypot(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
@@ -1050,7 +1049,6 @@ fn b_time_weekday(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let weekday = (days + 4).rem_euclid(7);
     Ok(Value::Int(weekday))
 }
-
 
 /// A named IANA zone or a fixed UTC offset (`+02:00`, `-0500`, `+02`).
 enum ZoneSpec {

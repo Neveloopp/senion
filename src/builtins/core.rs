@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 
+use num_traits::ToPrimitive;
+
 use crate::diag::{RuntimeError, VResult};
 use crate::value::{RangeValue, Value};
 use crate::vm::Vm;
@@ -78,7 +80,8 @@ fn b_str(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_int(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "int")?;
     let value = match &args[0] {
-        Value::Int(n) => *n,
+        Value::Int(n) => Value::Int(*n),
+        Value::BigInt(n) => Value::BigInt(n.clone()),
         Value::Float(f) => {
             if !f.is_finite() {
                 return Err(RuntimeError::new("int: cannot convert NaN or infinity"));
@@ -87,14 +90,23 @@ fn b_int(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             if truncated < i64::MIN as f64 || truncated > i64::MAX as f64 {
                 return Err(RuntimeError::new("int: number is out of range"));
             }
-            truncated as i64
+            Value::Int(truncated as i64)
         }
-        Value::Bool(b) => *b as i64,
+        Value::Bool(b) => Value::Int(*b as i64),
         Value::Text(text) => {
             let trimmed = text.trim().replace('_', "");
-            trimmed.parse::<i64>().map_err(|_| {
-                RuntimeError::new(format!("int: cannot parse {:?} as an integer", text))
-            })?
+            match trimmed.parse::<i64>() {
+                Ok(value) => Value::Int(value),
+                Err(_) => match trimmed.parse::<num_bigint::BigInt>() {
+                    Ok(value) => crate::value::bigint_value(value),
+                    Err(_) => {
+                        return Err(RuntimeError::new(format!(
+                            "int: cannot parse {:?} as an integer",
+                            text
+                        )))
+                    }
+                },
+            }
         }
         other => {
             return Err(RuntimeError::new(format!(
@@ -103,13 +115,16 @@ fn b_int(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             )))
         }
     };
-    Ok(Value::Int(value))
+    Ok(value)
 }
 
 fn b_float(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "float")?;
     let value = match &args[0] {
         Value::Int(n) => *n as f64,
+        Value::BigInt(n) => n
+            .to_f64()
+            .ok_or_else(|| RuntimeError::new("float: number is too large"))?,
         Value::Float(f) => *f,
         Value::Bool(b) => *b as i64 as f64,
         Value::Text(text) => text.trim().replace('_', "").parse::<f64>().map_err(|_| {
@@ -249,7 +264,10 @@ fn b_panic(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 
 fn b_attempt(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 1, 1, "attempt")?;
-    let function = if matches!(args[0], Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)) {
+    let function = if matches!(
+        args[0],
+        Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)
+    ) {
         args[0].clone()
     } else {
         return Err(RuntimeError::new(
@@ -340,7 +358,10 @@ fn b_sleep(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
 fn b_test(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     arity(args, 2, 2, "test")?;
     let name = text_arg(args, 0, "test")?;
-    let function = if matches!(args[1], Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)) {
+    let function = if matches!(
+        args[1],
+        Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)
+    ) {
         args[1].clone()
     } else {
         return Err(RuntimeError::new(

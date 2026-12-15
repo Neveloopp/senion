@@ -195,9 +195,13 @@ impl Parser {
                 .map(Value::Float)
                 .map_err(|_| format!("invalid JSON number `{raw}`"))
         } else {
-            raw.parse::<i64>()
-                .map(Value::Int)
-                .map_err(|_| format!("JSON integer `{raw}` is out of range"))
+            match raw.parse::<i64>() {
+                Ok(value) => Ok(Value::Int(value)),
+                Err(_) => raw
+                    .parse::<num_bigint::BigInt>()
+                    .map(crate::value::bigint_value)
+                    .map_err(|_| format!("invalid JSON integer `{raw}`")),
+            }
         }
     }
 

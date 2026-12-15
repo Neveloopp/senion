@@ -799,6 +799,7 @@ fn to_const(lit: &Lit) -> Const {
         Lit::Nil => Const::Nil,
         Lit::Bool(b) => Const::Bool(*b),
         Lit::Int(n) => Const::Int(*n),
+        Lit::BigInt(n) => Const::BigInt(n.clone()),
         Lit::Float(f) => Const::Float(*f),
         Lit::Text(s) => Const::Text(s.clone()),
     }

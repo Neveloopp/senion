@@ -67,7 +67,7 @@ Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples 
 
 ## Tipos y valores
 
-`nil`, `bool`, `int` (i64), `float` (f64), `text` (Unicode inmutable), `bytes` (inmutable), `list` (mutable compartida), `map` (mutable compartida, claves ordenadas), `range`, `fn` (cierre) e `iterator`.
+`nil`, `bool`, `int` (i64 con promoción automática a precisión arbitraria), `float` (f64), `text` (Unicode inmutable), `bytes` (inmutable), `list` (mutable compartida), `map` (mutable compartida, claves ordenadas), `range`, `fn` (cierre) e `iterator`.
 
 ## Igualdad, orden y coerción
 
@@ -76,7 +76,7 @@ Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples 
 - Enteros y floats se comparan numéricamente (`1 == 1.0`).
 - `/` siempre devuelve `float`; `//` redondea hacia abajo; `%` sigue el signo del divisor.
 - `and`, `or` y `not` devuelven `bool`. `??` sustituye `nil` y campos/índices ausentes.
-- Los operadores aritméticos comprueban desbordamiento de enteros.
+- Los enteros son `i64` y promueven a precisión arbitraria en cuanto el resultado no cabe; no hay desbordamiento observable. Los literales enteros y los números JSON grandes usan la misma representación.
 
 ## Ámbito
 

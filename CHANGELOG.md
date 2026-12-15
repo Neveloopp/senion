@@ -16,6 +16,7 @@ Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [
 - **L-08:** `attempt` devuelve `error_info` estructurado (`kind`, `message`, `file`, `line`, `trace`); los errores de `return a op b` conservan posición y traza.
 - **L-03:** espacio `regex` con coincidencias, capturas con nombre, reemplazos y división; motor de tiempo lineal del crate `regex`.
 - **L-10:** `web.static(raíz)` devuelve un handler de estáticos componible con otras rutas; las funciones nativas pueden capturar estado (`NativeClosure`).
+- **L-07:** enteros de precisión arbitraria con promoción automática al desbordar `i64`; los literales, la aritmética, los operadores bit a bit y JSON conservan todos los dígitos.
 - **L-05:** módulos con espacio de nombres: `export` y `use "archivo" as nombre` devuelven un mapa aislado con las exportaciones.
 - **L-11:** `web.serve` soporta keep-alive (incluido pipeline), HTTP/1.0 y HTTPS con `tls: {cert, key}`.
 - **L-02:** `time.format` y `time.parse` con patrones `strftime`, zonas IANA, UTC y desplazamientos fijos; cambios de horario (DST) comprobados.

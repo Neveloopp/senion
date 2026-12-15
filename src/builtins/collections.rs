@@ -6,6 +6,8 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use num_traits::ToPrimitive;
+
 use crate::diag::{RuntimeError, VResult};
 use crate::value::{Map, Value};
 use crate::vm::Vm;
@@ -337,18 +339,36 @@ fn b_sum(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     let mut int_sum: i128 = 0;
     let mut float_sum = 0.0f64;
     let mut is_float = false;
+    let mut big_sum: Option<num_bigint::BigInt> = None;
     for item in items {
         match item {
             Value::Int(n) => {
                 if is_float {
                     float_sum += n as f64;
+                } else if let Some(sum) = &mut big_sum {
+                    *sum += num_bigint::BigInt::from(n);
                 } else {
                     int_sum += n as i128;
                 }
             }
+            Value::BigInt(n) => {
+                if is_float {
+                    float_sum += n
+                        .to_f64()
+                        .ok_or_else(|| RuntimeError::new("lists.sum: number is too large"))?;
+                } else {
+                    let sum = big_sum.get_or_insert_with(|| num_bigint::BigInt::from(int_sum));
+                    *sum += n.as_ref();
+                }
+            }
             Value::Float(f) => {
                 if !is_float {
-                    float_sum = int_sum as f64;
+                    float_sum = match &big_sum {
+                        Some(sum) => sum
+                            .to_f64()
+                            .ok_or_else(|| RuntimeError::new("lists.sum: number is too large"))?,
+                        None => int_sum as f64,
+                    };
                     is_float = true;
                 }
                 float_sum += f;
@@ -363,10 +383,12 @@ fn b_sum(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
     }
     if is_float {
         Ok(Value::Float(float_sum))
+    } else if let Some(sum) = big_sum {
+        Ok(crate::value::bigint_value(sum))
     } else {
-        i64::try_from(int_sum)
-            .map(Value::Int)
-            .map_err(|_| RuntimeError::new("lists.sum: integer overflow"))
+        Ok(crate::value::bigint_value(num_bigint::BigInt::from(
+            int_sum,
+        )))
     }
 }
 

@@ -159,7 +159,7 @@ La VM es una máquina de pila de un solo hilo.
 
 ### Valores y semántica
 
-- Los enteros son `i64` con comprobación de desbordamiento; los floats son `f64`.
+- Los enteros son `i64` y promueven a `BigInt` (`num-bigint`) solo cuando el resultado no cabe; los programas normales no pagan asignaciones extra. Los floats son `f64`.
 - Los mapas usan un `Vec` de pares ordenado por clave con búsqueda binaria. Mantiene el orden lexicográfico determinista y reduce mucho el coste por mapa pequeño frente a un árbol B.
 - Los rangos son perezosos y se materializan al iterarlos o indexarlos.
 - La igualdad entre `int` y `float` es numérica; la igualdad de listas y mapas es estructural.

@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Instant;
 
+use num_bigint::BigInt;
+use num_traits::{Signed, ToPrimitive, Zero};
+
 use crate::bytecode::{BinCode, Const, FunctionProto, Op, Pat, ProgramImage, TypeTag, UnCode};
 use crate::diag::{RuntimeError, SourceMap, TraceFrame, VResult};
 use crate::value::{Closure, Env, EnvRef, IterState, RangeValue, Value};
@@ -1196,27 +1199,25 @@ impl Vm {
 
     #[inline]
     fn binary_value(&mut self, op: BinCode, left: Value, right: Value) -> VResult<Value> {
-        // Integer arithmetic is by far the most common case in loops and
-        // recursive numeric code; keep it out of the generic value paths.
+        // Small-integer arithmetic is by far the most common case in loops
+        // and recursive code. Compute in i128 and promote to BigInt only when
+        // the result no longer fits in i64.
         if let (Value::Int(a), Value::Int(b)) = (&left, &right) {
             match op {
                 BinCode::Add => {
-                    return a
-                        .checked_add(*b)
-                        .map(Value::Int)
-                        .ok_or_else(|| RuntimeError::new("integer overflow in addition"));
+                    return Ok(crate::value::bigint_value(BigInt::from(
+                        *a as i128 + *b as i128,
+                    )))
                 }
                 BinCode::Sub => {
-                    return a
-                        .checked_sub(*b)
-                        .map(Value::Int)
-                        .ok_or_else(|| RuntimeError::new("integer overflow in subtraction"));
+                    return Ok(crate::value::bigint_value(BigInt::from(
+                        *a as i128 - *b as i128,
+                    )))
                 }
                 BinCode::Mul => {
-                    return a
-                        .checked_mul(*b)
-                        .map(Value::Int)
-                        .ok_or_else(|| RuntimeError::new("integer overflow in multiplication"));
+                    return Ok(crate::value::bigint_value(BigInt::from(
+                        *a as i128 * *b as i128,
+                    )))
                 }
                 BinCode::Eq => return Ok(Value::Bool(a == b)),
                 BinCode::Ne => return Ok(Value::Bool(a != b)),
@@ -1227,30 +1228,12 @@ impl Vm {
                 BinCode::BitOr => return Ok(Value::Int(a | b)),
                 BinCode::BitXor => return Ok(Value::Int(a ^ b)),
                 BinCode::BitAnd => return Ok(Value::Int(a & b)),
-                BinCode::ShiftLeft => {
-                    if !(0..64).contains(b) {
-                        return Err(RuntimeError::new("shift amount must be between 0 and 63"));
-                    }
-                    return Ok(Value::Int(a << b));
-                }
-                BinCode::ShiftRight => {
-                    if !(0..64).contains(b) {
-                        return Err(RuntimeError::new("shift amount must be between 0 and 63"));
-                    }
-                    return Ok(Value::Int(a >> b));
-                }
                 _ => {}
             }
         }
         match op {
             BinCode::Add => add_values(left, right),
-            BinCode::Sub => numeric_op(
-                left,
-                right,
-                "subtraction",
-                |a, b| a.checked_sub(b),
-                |a, b| a - b,
-            ),
+            BinCode::Sub => subtract_values(left, right),
             BinCode::Mul => multiply_values(left, right),
             BinCode::Div => {
                 let (a, b) = numeric_pair(left, right, "division")?;
@@ -1272,9 +1255,7 @@ impl Vm {
             | BinCode::BitXor
             | BinCode::BitAnd
             | BinCode::ShiftLeft
-            | BinCode::ShiftRight => Err(RuntimeError::new(
-                "bitwise and shift operators require integer operands",
-            )),
+            | BinCode::ShiftRight => bitwise_values(left, right, op),
             BinCode::In => contains_value(right, left),
             BinCode::Range => make_range(left, right, false),
             BinCode::RangeInclusive => make_range(left, right, true),
@@ -1287,6 +1268,7 @@ fn const_to_value(constant: &Const) -> Value {
         Const::Nil => Value::Nil,
         Const::Bool(b) => Value::Bool(*b),
         Const::Int(n) => Value::Int(*n),
+        Const::BigInt(n) => crate::value::bigint_value((**n).clone()),
         Const::Float(f) => Value::Float(*f),
         Const::Text(s) => Value::text(s.clone()),
     }
@@ -1384,8 +1366,12 @@ fn compare_const(op: BinCode, left: &Value, constant: &Const) -> Option<bool> {
     }
     let ordering = match (left, constant) {
         (Value::Int(a), Const::Int(b)) => Some(a.cmp(b)),
+        (Value::BigInt(a), Const::Int(b)) => Some(a.as_ref().cmp(&BigInt::from(*b))),
+        (Value::Int(a), Const::BigInt(b)) => Some(BigInt::from(*a).cmp(b.as_ref())),
+        (Value::BigInt(a), Const::BigInt(b)) => Some(a.as_ref().cmp(b.as_ref())),
         (Value::Float(a), Const::Float(b)) => a.partial_cmp(b),
         (Value::Int(a), Const::Float(b)) => (*a as f64).partial_cmp(b),
+        (Value::BigInt(a), Const::Float(b)) => a.to_f64().and_then(|a| a.partial_cmp(b)),
         (Value::Float(a), Const::Int(b)) => a.partial_cmp(&(*b as f64)),
         (Value::Text(a), Const::Text(b)) => Some(a.as_ref().cmp(b.as_str())),
         (Value::Bool(a), Const::Bool(b)) if matches!(op, BinCode::Eq | BinCode::Ne) => {
@@ -1418,30 +1404,62 @@ fn numeric_pair(a: Value, b: Value, what: &str) -> VResult<(f64, f64)> {
     }
 }
 
-fn numeric_op(
-    left: Value,
-    right: Value,
-    what: &str,
-    int_op: impl FnOnce(i64, i64) -> Option<i64>,
-    float_op: impl FnOnce(f64, f64) -> f64,
-) -> VResult<Value> {
+fn int_operands(left: &Value, right: &Value) -> Option<(BigInt, BigInt)> {
+    Some((left.as_bigint()?, right.as_bigint()?))
+}
+
+fn subtract_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => int_op(a, b)
-            .map(Value::Int)
-            .ok_or_else(|| RuntimeError::new(format!("integer overflow in {what}"))),
+        (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
+            a as i128 - b as i128,
+        ))),
         (left, right) => {
-            let (a, b) = numeric_pair(left, right, what)?;
-            Ok(Value::Float(float_op(a, b)))
+            if let Some((a, b)) = int_operands(&left, &right) {
+                return Ok(crate::value::bigint_value(a - b));
+            }
+            let (a, b) = numeric_pair(left, right, "subtraction")?;
+            Ok(Value::Float(a - b))
         }
     }
 }
 
+fn bitwise_values(left: Value, right: Value, op: BinCode) -> VResult<Value> {
+    let Some((a, b)) = int_operands(&left, &right) else {
+        return Err(RuntimeError::new(
+            "bitwise and shift operators require integer operands",
+        ));
+    };
+    let result = match op {
+        BinCode::BitOr => a | b,
+        BinCode::BitXor => a ^ b,
+        BinCode::BitAnd => a & b,
+        BinCode::ShiftLeft | BinCode::ShiftRight => {
+            let shift = b
+                .to_usize()
+                .ok_or_else(|| RuntimeError::new("shift amount must be non-negative"))?;
+            if shift > 1_000_000 {
+                return Err(RuntimeError::new("shift amount is too large"));
+            }
+            if op == BinCode::ShiftLeft {
+                a << shift
+            } else {
+                a >> shift
+            }
+        }
+        _ => unreachable!("bitwise_values only receives bit operators"),
+    };
+    Ok(crate::value::bigint_value(result))
+}
+
 fn add_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => a
-            .checked_add(b)
-            .map(Value::Int)
-            .ok_or_else(|| RuntimeError::new("integer overflow in addition")),
+        (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
+            a as i128 + b as i128,
+        ))),
+        (left @ (Value::Int(_) | Value::BigInt(_)), right @ (Value::Int(_) | Value::BigInt(_))) => {
+            let (a, b) = int_operands(&left, &right).expect("integer operands");
+            Ok(crate::value::bigint_value(a + b))
+        }
         (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 + b)),
         (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a + b as f64)),
         (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a + b)),
@@ -1474,13 +1492,30 @@ fn add_values(left: Value, right: Value) -> VResult<Value> {
 
 fn multiply_values(left: Value, right: Value) -> VResult<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => a
-            .checked_mul(b)
-            .map(Value::Int)
-            .ok_or_else(|| RuntimeError::new("integer overflow in multiplication")),
+        (Value::Int(a), Value::Int(b)) => Ok(crate::value::bigint_value(BigInt::from(
+            a as i128 * b as i128,
+        ))),
+        (left @ (Value::Int(_) | Value::BigInt(_)), right @ (Value::Int(_) | Value::BigInt(_))) => {
+            let (a, b) = int_operands(&left, &right).expect("integer operands");
+            Ok(crate::value::bigint_value(a * b))
+        }
+        (Value::BigInt(a), Value::Float(b)) => {
+            Ok(Value::Float(a.to_f64().unwrap_or(f64::INFINITY) * b))
+        }
+        (Value::Float(a), Value::BigInt(b)) => {
+            Ok(Value::Float(a * b.to_f64().unwrap_or(f64::INFINITY)))
+        }
         (Value::Int(a), Value::Float(b)) => Ok(Value::Float(a as f64 * b)),
         (Value::Float(a), Value::Int(b)) => Ok(Value::Float(a * b as f64)),
         (Value::Float(a), Value::Float(b)) => Ok(Value::Float(a * b)),
+        (Value::Text(_), Value::BigInt(_))
+        | (Value::BigInt(_), Value::Text(_))
+        | (Value::Bytes(_), Value::BigInt(_))
+        | (Value::BigInt(_), Value::Bytes(_))
+        | (Value::List(_), Value::BigInt(_))
+        | (Value::BigInt(_), Value::List(_)) => {
+            Err(RuntimeError::new("repetition count is too large"))
+        }
         (Value::Text(text), Value::Int(n)) | (Value::Int(n), Value::Text(text)) => {
             let count = n.max(0) as usize;
             if text.len().saturating_mul(count) > 64 * 1024 * 1024 {
@@ -1520,79 +1555,89 @@ fn multiply_values(left: Value, right: Value) -> VResult<Value> {
 }
 
 fn floor_div_values(left: Value, right: Value) -> VResult<Value> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => {
-            if b == 0 {
-                return Err(RuntimeError::new("division by zero"));
-            }
-            div_floor_mod(a, b)
-                .map(|(q, _)| Value::Int(q))
-                .ok_or_else(|| RuntimeError::new("integer overflow in floor division"))
+    if let (Value::Int(a), Value::Int(b)) = (&left, &right) {
+        if *b == 0 {
+            return Err(RuntimeError::new("division by zero"));
         }
-        (a, b) => {
-            let (a, b) = numeric_pair(a, b, "floor division")?;
-            if b == 0.0 {
-                return Err(RuntimeError::new("division by zero"));
-            }
-            Ok(Value::Float((a / b).floor()))
-        }
+        let (q, _) = div_floor_big(&BigInt::from(*a), &BigInt::from(*b));
+        return Ok(crate::value::bigint_value(q));
     }
+    if let Some((a, b)) = int_operands(&left, &right) {
+        if b.is_zero() {
+            return Err(RuntimeError::new("division by zero"));
+        }
+        let (q, _) = div_floor_big(&a, &b);
+        return Ok(crate::value::bigint_value(q));
+    }
+    let (a, b) = numeric_pair(left, right, "floor division")?;
+    if b == 0.0 {
+        return Err(RuntimeError::new("division by zero"));
+    }
+    Ok(Value::Float((a / b).floor()))
 }
 
 fn modulo_values(left: Value, right: Value) -> VResult<Value> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => {
-            if b == 0 {
-                return Err(RuntimeError::new("modulo by zero"));
-            }
-            div_floor_mod(a, b)
-                .map(|(_, r)| Value::Int(r))
-                .ok_or_else(|| RuntimeError::new("integer overflow in modulo"))
+    if let (Value::Int(a), Value::Int(b)) = (&left, &right) {
+        if *b == 0 {
+            return Err(RuntimeError::new("modulo by zero"));
         }
-        (a, b) => {
-            let (a, b) = numeric_pair(a, b, "modulo")?;
-            if b == 0.0 {
-                return Err(RuntimeError::new("modulo by zero"));
-            }
-            Ok(Value::Float(a - (a / b).floor() * b))
-        }
+        let (_, r) = div_floor_big(&BigInt::from(*a), &BigInt::from(*b));
+        return Ok(crate::value::bigint_value(r));
     }
+    if let Some((a, b)) = int_operands(&left, &right) {
+        if b.is_zero() {
+            return Err(RuntimeError::new("modulo by zero"));
+        }
+        let (_, r) = div_floor_big(&a, &b);
+        return Ok(crate::value::bigint_value(r));
+    }
+    let (a, b) = numeric_pair(left, right, "modulo")?;
+    if b == 0.0 {
+        return Err(RuntimeError::new("modulo by zero"));
+    }
+    Ok(Value::Float(a - (a / b).floor() * b))
 }
 
-fn div_floor_mod(a: i64, b: i64) -> Option<(i64, i64)> {
-    let a = a as i128;
-    let b = b as i128;
+/// Euclidean floor division for arbitrary-precision integers: the remainder
+/// keeps the sign of the divisor, matching the existing `i64` semantics.
+fn div_floor_big(a: &BigInt, b: &BigInt) -> (BigInt, BigInt) {
     let mut q = a / b;
     let mut r = a % b;
-    if r != 0 && ((r < 0) != (b < 0)) {
+    if !r.is_zero() && (r.is_negative() != b.is_negative()) {
         q -= 1;
         r += b;
     }
-    Some((i64::try_from(q).ok()?, i64::try_from(r).ok()?))
+    (q, r)
 }
 
 fn pow_values(left: Value, right: Value) -> VResult<Value> {
-    match (left, right) {
-        (Value::Int(a), Value::Int(b)) => {
-            if b >= 0 {
-                let exp =
-                    u32::try_from(b).map_err(|_| RuntimeError::new("exponent is too large"))?;
-                a.checked_pow(exp)
-                    .map(Value::Int)
-                    .ok_or_else(|| RuntimeError::new("integer overflow in exponentiation"))
-            } else {
-                Ok(Value::Float((a as f64).powf(b as f64)))
-            }
-        }
-        (a, b) => {
-            let (a, b) = numeric_pair(a, b, "exponentiation")?;
-            let result = a.powf(b);
-            if result.is_nan() {
+    if let Some((a, b)) = int_operands(&left, &right) {
+        if b.is_negative() {
+            let base = a
+                .to_f64()
+                .ok_or_else(|| RuntimeError::new("base is too large for a float exponent"))?;
+            let exp = b
+                .to_f64()
+                .ok_or_else(|| RuntimeError::new("exponent is too large"))?;
+            let result = base.powf(exp);
+            return if result.is_nan() {
                 Err(RuntimeError::new("exponentiation produced NaN"))
             } else {
                 Ok(Value::Float(result))
-            }
+            };
         }
+        let exp = b
+            .to_u32()
+            .filter(|exp| *exp <= 1_000_000)
+            .ok_or_else(|| RuntimeError::new("exponent is too large"))?;
+        return Ok(crate::value::bigint_value(a.pow(exp)));
+    }
+    let (a, b) = numeric_pair(left, right, "exponentiation")?;
+    let result = a.powf(b);
+    if result.is_nan() {
+        Err(RuntimeError::new("exponentiation produced NaN"))
+    } else {
+        Ok(Value::Float(result))
     }
 }
 
@@ -1604,8 +1649,13 @@ fn compare_test(left: Value, right: Value, test: impl FnOnce(Ordering) -> bool) 
 }
 
 fn make_range(start: Value, end: Value, inclusive: bool) -> VResult<Value> {
-    let (Some(start), Some(end)) = (start.as_int(), end.as_int()) else {
+    if !start.is_integer() || !end.is_integer() {
         return Err(RuntimeError::new("range bounds must be integers"));
+    }
+    let (Some(start), Some(end)) = (start.as_int(), end.as_int()) else {
+        return Err(RuntimeError::new(
+            "range bounds must fit in a 64-bit integer",
+        ));
     };
     RangeValue::new(start, end, inclusive, 1)
         .map(Value::range)
@@ -1630,6 +1680,7 @@ fn contains_value(container: Value, needle: Value) -> VResult<Value> {
             Ok(Value::Bool(text.contains(needle)))
         }
         Value::Bytes(data) => match &needle {
+            Value::BigInt(_) => Ok(Value::Bool(false)),
             Value::Int(byte) => Ok(Value::Bool(
                 (0..=255).contains(byte) && data.contains(&(*byte as u8)),
             )),
@@ -1645,6 +1696,9 @@ fn contains_value(container: Value, needle: Value) -> VResult<Value> {
             ))),
         },
         Value::Range(range) => {
+            if matches!(needle, Value::BigInt(_)) {
+                return Ok(Value::Bool(false));
+            }
             let n = needle
                 .as_int()
                 .ok_or_else(|| RuntimeError::new("range membership tests need an integer"))?;
@@ -1674,10 +1728,8 @@ fn contains_value(container: Value, needle: Value) -> VResult<Value> {
 fn unary_value(op: UnCode, value: Value) -> VResult<Value> {
     match op {
         UnCode::Neg => match value {
-            Value::Int(n) => n
-                .checked_neg()
-                .map(Value::Int)
-                .ok_or_else(|| RuntimeError::new("integer overflow in negation")),
+            Value::Int(n) => Ok(crate::value::bigint_value(-BigInt::from(n))),
+            Value::BigInt(n) => Ok(crate::value::bigint_value(-n.as_ref())),
             Value::Float(f) => Ok(Value::Float(-f)),
             other => Err(RuntimeError::new(format!(
                 "cannot negate {}",
@@ -1687,6 +1739,7 @@ fn unary_value(op: UnCode, value: Value) -> VResult<Value> {
         UnCode::Not => Ok(Value::Bool(!value.truthy())),
         UnCode::BitNot => match value {
             Value::Int(n) => Ok(Value::Int(!n)),
+            Value::BigInt(n) => Ok(crate::value::bigint_value(!n.as_ref())),
             other => Err(RuntimeError::new(format!(
                 "cannot apply `~` to {}",
                 other.type_name()

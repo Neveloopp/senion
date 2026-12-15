@@ -559,9 +559,7 @@ fn b_format(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
                     name.push(ch);
                 }
                 if !closed {
-                    return Err(RuntimeError::new(
-                        "format: unterminated `{` placeholder",
-                    ));
+                    return Err(RuntimeError::new("format: unterminated `{` placeholder"));
                 }
                 let value = if name.is_empty() {
                     let value = values.get(next).cloned().ok_or_else(|| {

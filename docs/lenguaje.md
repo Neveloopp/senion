@@ -154,7 +154,8 @@ Detalles importantes:
 - `?.` y `?.[]` devuelven `nil` si el objeto es `nil`, la clave no existe o el índice está fuera de rango. No ocultan errores de tipo: `1?.campo` sigue siendo un error.
 - `f?.(...)` solo llama si `f` no es `nil`; en caso contrario devuelve `nil` sin evaluar los argumentos.
 - `/` siempre produce `float`; `//` redondea hacia abajo y `%` sigue el signo del divisor: `-7 % 3 == 2`.
-- Los operadores bit a bit (`|`, `^`, `&`, `<<`, `>>`, `~`) exigen enteros; el desplazamiento debe estar entre 0 y 63. La precedencia es `|` < `^` < `&` < `<< >>` < `+ -` < `* / // %`, como en Python.
+- Los enteros no tienen un límite de 64 bits visible: al desbordar `i64`, las operaciones promueven automáticamente a precisión arbitraria. `//` y `%` también funcionan con esos valores.
+- Los operadores bit a bit (`|`, `^`, `&`, `<<`, `>>`, `~`) exigen enteros; el desplazamiento debe ser no negativo y como máximo 1.000.000. La precedencia es `|` < `^` < `&` < `<< >>` < `+ -` < `* / // %`, como en Python.
 - `+` concatena texto con texto, une listas y fusiona mapas. No convierte números a texto automáticamente.
 - `*` repite texto o listas cuando uno de los lados es un entero.
 - `in` comprueba subcadenas en texto, igualdad en listas, claves en mapas y pertenencia en rangos.

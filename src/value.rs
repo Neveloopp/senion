@@ -1,3 +1,6 @@
+use num_bigint::BigInt;
+use num_traits::ToPrimitive;
+
 use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -600,6 +603,9 @@ pub enum Value {
     Nil,
     Bool(bool),
     Int(i64),
+    /// Arbitrary-precision integer. Values always fit in i64 when promoted
+    /// with `bigint_value`, so `Int` remains the fast path.
+    BigInt(Rc<BigInt>),
     Float(f64),
     Text(Rc<str>),
     Bytes(Rc<[u8]>),
@@ -663,6 +669,15 @@ impl RangeValue {
         }
         let value = self.start as i128 + index as i128 * self.step as i128;
         i64::try_from(value).ok()
+    }
+}
+
+/// Normalize an arbitrary-precision integer back to the small representation
+/// whenever it fits, so normal programs never pay for BigInt allocation.
+pub fn bigint_value(value: BigInt) -> Value {
+    match i64::try_from(&value) {
+        Ok(n) => Value::Int(n),
+        Err(_) => Value::BigInt(Rc::new(value)),
     }
 }
 
@@ -832,7 +847,7 @@ impl Value {
         match self {
             Value::Nil => "nil",
             Value::Bool(_) => "bool",
-            Value::Int(_) => "int",
+            Value::Int(_) | Value::BigInt(_) => "int",
             Value::Float(_) => "float",
             Value::Text(_) => "text",
             Value::Bytes(_) => "bytes",
@@ -855,9 +870,24 @@ impl Value {
         }
     }
 
+    /// Exact integer value for both `Int` and `BigInt`.
+    pub fn as_bigint(&self) -> Option<BigInt> {
+        match self {
+            Value::Int(n) => Some(BigInt::from(*n)),
+            Value::BigInt(n) => Some((**n).clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether this value is an integer (small or arbitrary precision).
+    pub fn is_integer(&self) -> bool {
+        matches!(self, Value::Int(_) | Value::BigInt(_))
+    }
+
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Int(n) => Some(*n as f64),
+            Value::BigInt(n) => n.to_f64(),
             Value::Float(f) => Some(*f),
             _ => None,
         }
@@ -899,6 +929,7 @@ impl Value {
             Value::Nil => "nil".into(),
             Value::Bool(b) => b.to_string(),
             Value::Int(n) => n.to_string(),
+            Value::BigInt(n) => n.to_string(),
             Value::Float(f) => format_float(*f),
             Value::Text(t) => {
                 if top {
@@ -967,9 +998,15 @@ impl Value {
             (Value::Nil, Value::Nil) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Int(a), Value::Int(b)) => a == b,
+            (Value::BigInt(a), Value::BigInt(b)) => a == b,
+            (Value::Int(a), Value::BigInt(b)) => BigInt::from(*a) == **b,
+            (Value::BigInt(a), Value::Int(b)) => **a == BigInt::from(*b),
             (Value::Float(a), Value::Float(b)) => a == b,
             (Value::Int(a), Value::Float(b)) | (Value::Float(b), Value::Int(a)) => {
                 (*a as f64) == *b && b.fract() == 0.0
+            }
+            (Value::BigInt(a), Value::Float(b)) | (Value::Float(b), Value::BigInt(a)) => {
+                b.is_finite() && b.fract() == 0.0 && a.to_f64() == Some(*b)
             }
             (Value::Text(a), Value::Text(b)) => a == b,
             (Value::Bytes(a), Value::Bytes(b)) => a.as_ref() == b.as_ref(),
@@ -1014,6 +1051,16 @@ impl Value {
     pub fn compare(&self, other: &Value) -> Result<Ordering, String> {
         match (self, other) {
             (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
+            (Value::BigInt(a), Value::BigInt(b)) => Ok(a.cmp(b)),
+            (Value::Int(a), Value::BigInt(b)) => Ok(BigInt::from(*a).cmp(b)),
+            (Value::BigInt(a), Value::Int(b)) => Ok(a.as_ref().cmp(&BigInt::from(*b))),
+            (Value::BigInt(a), Value::Float(b)) => a
+                .to_f64()
+                .and_then(|a| a.partial_cmp(b))
+                .ok_or_else(|| "cannot order NaN".to_string()),
+            (Value::Float(a), Value::BigInt(b)) => a
+                .partial_cmp(&b.to_f64().ok_or_else(|| "cannot order NaN".to_string())?)
+                .ok_or_else(|| "cannot order NaN".to_string()),
             (Value::Float(a), Value::Float(b)) => a
                 .partial_cmp(b)
                 .ok_or_else(|| "cannot order NaN".to_string()),
@@ -1056,6 +1103,7 @@ impl Value {
             Value::Nil => Ok("null".into()),
             Value::Bool(b) => Ok(b.to_string()),
             Value::Int(n) => Ok(n.to_string()),
+            Value::BigInt(n) => Ok(n.to_string()),
             Value::Float(f) => {
                 if f.is_finite() {
                     Ok(format_float(*f))
@@ -1106,6 +1154,7 @@ impl Value {
             Value::Nil => Ok("null".into()),
             Value::Bool(b) => Ok(b.to_string()),
             Value::Int(n) => Ok(n.to_string()),
+            Value::BigInt(n) => Ok(n.to_string()),
             Value::Float(f) if f.is_finite() => Ok(format_float(*f)),
             Value::Float(_) => Err("cannot encode NaN or infinity as JSON".into()),
             Value::Text(t) => Ok(json_quote(t)),

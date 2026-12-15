@@ -1,0 +1,52 @@
+test("literales enteros grandes y su texto", fn()
+    grande := 9223372036854775808
+    assert(str(grande) == "9223372036854775808")
+    assert(str(-9223372036854775809) == "-9223372036854775809")
+    assert(str(0xFFFFFFFFFFFFFFFF) == "18446744073709551615")
+    assert(int("123456789012345678901234567890") == 123456789012345678901234567890)
+    assert(str(int("-000123456789012345678901")) == "-123456789012345678901")
+end)
+
+test("aritmética promueve al desbordar i64", fn()
+    max := 9223372036854775807
+    min := -9223372036854775808
+    assert(max + 1 == 9223372036854775808)
+    assert(min - 1 == -9223372036854775809)
+    assert(max * 2 == 18446744073709551614)
+    assert(-min == 9223372036854775808)
+    assert(str(2 ** 100) == "1267650600228229401496703205376")
+    assert(str(20 * 21 * 22) == "9240")
+end)
+
+test("división, módulo y bit a bit con enteros grandes", fn()
+    grande := 100000000000000000000
+    assert(grande // 7 == 14285714285714285714)
+    assert(grande % 7 == 2)
+    assert((-grande) // 7 == -14285714285714285715)
+    assert((-grande) % 7 == 5)
+    assert((1 << 100) == 2 ** 100)
+    assert(((1 << 100) >> 99) == 2)
+    assert(((2 ** 100) & (2 ** 100)) == 2 ** 100)
+    assert(((2 ** 100) | 1) == 2 ** 100 + 1)
+    assert((~(2 ** 100)) == -(2 ** 100) - 1)
+end)
+
+test("comparaciones y conversiones", fn()
+    grande := 2 ** 80
+    assert(grande > 9223372036854775807)
+    assert(grande > 1.0)
+    assert(grande != 2 ** 79)
+    assert(int(grande) == grande)
+    assert(float(2 ** 60) == 1152921504606846976.0)
+    assert(json.encode({n: grande}) == '{"n":1208925819614629174706176}')
+    assert(json.parse("1208925819614629174706176") == grande)
+    assert(json.parse("9007199254740993") == 9007199254740993)
+end)
+
+test("math y colecciones conservan precisión", fn()
+    assert(str(math.factorial(25)) == "15511210043330985984000000")
+    assert(math.pow(2, 100) == 2 ** 100)
+    assert(math.abs(-(2 ** 80)) == 2 ** 80)
+    assert(lists.sum([2 ** 70, 2 ** 70]) == 2 ** 71)
+    assert(lists.sum([1, 2.5]) == 3.5)
+end)

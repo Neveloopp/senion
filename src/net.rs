@@ -950,7 +950,10 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         ));
     }
     let handler = args[1].clone();
-    if !matches!(handler, Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)) {
+    if !matches!(
+        handler,
+        Value::Closure(_) | Value::Native(_) | Value::NativeClosure(_)
+    ) {
         return Err(RuntimeError::new("web.serve expects a function handler"));
     }
     let opts = options(args, 2)
@@ -977,10 +980,7 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         .and_then(Value::as_int)
         .unwrap_or(16 * 1024 * 1024)
         .clamp(0, 512 * 1024 * 1024) as usize;
-    let keep_alive = opts
-        .get("keep_alive")
-        .map(Value::truthy)
-        .unwrap_or(true);
+    let keep_alive = opts.get("keep_alive").map(Value::truthy).unwrap_or(true);
     let tls = server_tls_config(&opts)?;
     let address = format!("{host}:{port}");
     let listener = TcpListener::bind(&address)
@@ -1754,7 +1754,11 @@ fn prepare_response(value: Value, head_only: bool, close: bool) -> PreparedRespo
     headers.push(("Content-Length".into(), body.len().to_string()));
     headers.push((
         "Connection".into(),
-        if close { "close".into() } else { "keep-alive".into() },
+        if close {
+            "close".into()
+        } else {
+            "keep-alive".into()
+        },
     ));
     let mut head = format!("HTTP/1.1 {} {}\r\n", status, reason_phrase(status));
     for (key, value) in &headers {

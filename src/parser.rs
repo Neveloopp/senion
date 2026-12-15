@@ -1179,6 +1179,10 @@ impl Parser {
                 self.bump();
                 Ok(Expr::new(ExprKind::Lit(Lit::Int(n)), pos))
             }
+            TokenKind::BigInt(n) => {
+                self.bump();
+                Ok(Expr::new(ExprKind::Lit(Lit::BigInt(n)), pos))
+            }
             TokenKind::Float(n) => {
                 self.bump();
                 Ok(Expr::new(ExprKind::Lit(Lit::Float(n)), pos))

@@ -701,7 +701,7 @@ echo(url.parse_query("a=1&b=hola+mundo"))
 
 ## Límites y notas
 
-- Los enteros son de 64 bits; las operaciones comprueban desbordamiento.
+- Los enteros empiezan en 64 bits y promueven automáticamente a precisión arbitraria al desbordar; `json` los conserva exactos.
 - Los floats son de 64 bits; `int()` rechaza NaN e infinito.
 - La profundidad máxima de llamadas es aproximadamente 700.
 - El servidor es HTTP/1.1 con keep-alive y TLS opcional; no soporta HTTP/2 ni WebSockets de servidor. Las respuestas se materializan antes de escribirse, sin streaming chunked.

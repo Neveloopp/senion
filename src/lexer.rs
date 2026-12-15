@@ -1,3 +1,8 @@
+use std::rc::Rc;
+
+use num_bigint::BigInt;
+use num_traits::Num;
+
 use crate::diag::{Diagnostic, PResult, Pos};
 
 #[derive(Clone, Debug)]
@@ -9,6 +14,9 @@ pub struct Token {
 #[derive(Clone, Debug)]
 pub enum TokenKind {
     Int(i64),
+    /// An integer literal that does not fit in i64, kept as an arbitrary
+    /// precision value instead of failing to compile.
+    BigInt(Rc<BigInt>),
     Float(f64),
     /// A double-quoted string; holes are parsed by the parser.
     Text(Vec<RawPart>),
@@ -102,7 +110,7 @@ pub enum RawPart {
 impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
-            TokenKind::Int(_) => "a number".into(),
+            TokenKind::Int(_) | TokenKind::BigInt(_) => "a number".into(),
             TokenKind::Float(_) => "a number".into(),
             TokenKind::Text(_) | TokenKind::RawText(_) => "a text literal".into(),
             TokenKind::Ident(name) => format!("identifier `{name}`"),
@@ -561,9 +569,15 @@ impl Lexer {
                             start,
                         ));
                     }
-                    return i64::from_str_radix(&digits, radix)
-                        .map(TokenKind::Int)
-                        .map_err(|_| Diagnostic::error("integer literal is too large", start));
+                    if digits.len() > 100_000 {
+                        return Err(Diagnostic::error("integer literal is too long", start));
+                    }
+                    return match i64::from_str_radix(&digits, radix) {
+                        Ok(value) => Ok(TokenKind::Int(value)),
+                        Err(_) => BigInt::from_str_radix(&digits, radix)
+                            .map(|value| TokenKind::BigInt(Rc::new(value)))
+                            .map_err(|_| Diagnostic::error("invalid integer literal", start)),
+                    };
                 }
             }
         }
@@ -619,10 +633,16 @@ impl Lexer {
             raw.parse::<f64>()
                 .map(TokenKind::Float)
                 .map_err(|_| Diagnostic::error("invalid float literal", start))
+        } else if raw.len() > 100_000 {
+            Err(Diagnostic::error("integer literal is too long", start))
         } else {
-            raw.parse::<i64>()
-                .map(TokenKind::Int)
-                .map_err(|_| Diagnostic::error("integer literal is too large", start))
+            match raw.parse::<i64>() {
+                Ok(value) => Ok(TokenKind::Int(value)),
+                Err(_) => raw
+                    .parse::<BigInt>()
+                    .map(|value| TokenKind::BigInt(Rc::new(value)))
+                    .map_err(|_| Diagnostic::error("invalid integer literal", start)),
+            }
         }
     }
 

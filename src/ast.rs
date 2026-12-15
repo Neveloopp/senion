@@ -1,3 +1,7 @@
+use std::rc::Rc;
+
+use num_bigint::BigInt;
+
 use crate::diag::Pos;
 
 #[derive(Clone, Debug, Default)]
@@ -176,6 +180,7 @@ pub enum Lit {
     Nil,
     Bool(bool),
     Int(i64),
+    BigInt(Rc<BigInt>),
     Float(f64),
     Text(String),
 }
