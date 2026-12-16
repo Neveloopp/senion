@@ -9,7 +9,7 @@ use num_traits::{Signed, ToPrimitive, Zero};
 
 use crate::bytecode::{BinCode, Const, FunctionProto, Op, Pat, ProgramImage, TypeTag, UnCode};
 use crate::diag::{RuntimeError, SourceMap, TraceFrame, VResult};
-use crate::value::{Closure, Env, EnvRef, IterState, RangeValue, Value};
+use crate::value::{Closure, Env, EnvRef, IterState, RangeValue, Value, Vars};
 
 #[derive(Default, Debug, Clone)]
 pub struct TestStats {
@@ -181,18 +181,17 @@ impl Vm {
         self.call_with_args(callee, &args)
     }
 
+    #[inline]
     fn call_with_args(&mut self, callee: Value, args: &[Value]) -> VResult<Value> {
         match callee {
             Value::Closure(closure) => self.call_closure_slice(&closure, args),
             Value::Native(native) => self.call_native(&native, args),
             Value::NativeClosure(native) => self.call_native_closure(&native, args),
-            other => Err(RuntimeError::new(format!(
-                "cannot call a value of type {}",
-                other.type_name()
-            ))),
+            other => Err(not_callable(&other)),
         }
     }
 
+    #[inline(never)]
     fn call_native(&mut self, native: &crate::value::NativeFn, args: &[Value]) -> VResult<Value> {
         if self.call_depth >= self.max_call_depth {
             return Err(RuntimeError::new("call stack overflow"));
@@ -223,6 +222,7 @@ impl Vm {
         }
     }
 
+    #[inline(never)]
     fn call_native_closure(
         &mut self,
         native: &crate::value::NativeClosure,
@@ -269,87 +269,83 @@ impl Vm {
         }
     }
 
-    fn take_env(&mut self, parent: Option<EnvRef>, capacity: usize) -> EnvRef {
-        if let Some(env) = self.env_pool.pop() {
-            {
-                let mut frame = env.borrow_mut();
-                frame.vars.reserve(capacity);
-                frame.parent = parent;
+    /// Take a pooled or fresh environment and bind the call's parameters in a
+    /// single borrow. Recursive calls run this on every frame, so avoiding a
+    /// second `RefCell` borrow and reusing the pooled bindings matters.
+    fn take_call_env(
+        &mut self,
+        parent: &EnvRef,
+        params: &[Rc<str>],
+        args: &[Value],
+        consumed: usize,
+        variadic: bool,
+    ) -> EnvRef {
+        let env = match self.env_pool.pop() {
+            Some(env) => env,
+            None => Rc::new(RefCell::new(Env {
+                vars: Vars::with_capacity(params.len()),
+                parent: None,
+                captured: false,
+                registered: false,
+            })),
+        };
+        {
+            let mut frame = env.borrow_mut();
+            frame.parent = Some(parent.clone());
+            frame.vars.clear();
+            for (name, value) in params.iter().take(consumed).zip(args) {
+                frame.vars.push(name.clone(), value.clone());
             }
-            env
-        } else {
-            Env::with_capacity(parent, capacity)
+            if variadic {
+                let rest: Vec<Value> = args[consumed..].to_vec();
+                if let Some(name) = params.last() {
+                    frame.vars.push(name.clone(), Value::list(rest));
+                }
+            }
         }
+        env
     }
 
     fn finish_env(&mut self, env: EnvRef, escaped: Option<&Value>) {
         let _ = escaped;
-        if env.borrow().captured {
-            // Deciding reachability here is both expensive (it walks the whole
-            // global environment for every frame) and incomplete (a native can
-            // hold a closure the roots cannot see). Leave the scope to the
-            // periodic collector instead.
-            self.note_cycle_work(4);
-            return;
-        }
-        if self.env_pool.len() >= 1024 || Rc::strong_count(&env) != 1 {
-            return;
-        }
         {
             let mut frame = env.borrow_mut();
+            if frame.captured {
+                // Deciding reachability here is both expensive (it walks the
+                // whole global environment for every frame) and incomplete (a
+                // native can hold a closure the roots cannot see). Leave the
+                // scope to the periodic collector instead.
+                drop(frame);
+                self.note_cycle_work(4);
+                return;
+            }
+            if self.env_pool.len() >= 1024 || Rc::strong_count(&env) != 1 {
+                return;
+            }
             frame.vars.clear();
             frame.parent = None;
         }
         self.env_pool.push(env);
     }
 
+    #[inline(never)]
     fn call_closure_slice(&mut self, closure: &Closure, args: &[Value]) -> VResult<Value> {
         if self.call_depth >= self.max_call_depth {
-            return Err(RuntimeError::new(format!(
-                "call stack overflow while calling `{}`",
-                closure.proto.name
-            )));
+            return Err(stack_overflow_error(&closure.proto.name));
         }
         let proto = &closure.proto;
         let argc = args.len();
         let fixed = proto.fixed_params();
         if argc < proto.required || (!proto.variadic && argc > fixed) {
-            let expected = if proto.variadic {
-                if proto.required == fixed {
-                    format!("at least {} argument(s)", proto.required)
-                } else {
-                    format!("{} to {} argument(s)", proto.required, fixed)
-                }
-            } else if proto.required == fixed {
-                format!("{} argument(s)", fixed)
-            } else {
-                format!("{} to {} argument(s)", proto.required, fixed)
-            };
-            return Err(RuntimeError::new(format!(
-                "function `{}` expects {expected}, got {argc}",
-                proto.name
-            )));
+            return Err(arity_error(proto, argc));
         }
         let consumed = fixed.min(argc);
-        let env = self.take_env(Some(closure.env.clone()), proto.params.len());
-        {
-            let mut frame = env.borrow_mut();
-            frame.vars.reserve(proto.params.len().saturating_sub(argc));
-            for (name, value) in proto.params.iter().take(consumed).zip(args) {
-                frame.vars.push(name.clone(), value.clone());
-            }
-            if proto.variadic {
-                let rest: Vec<Value> = args[consumed..].to_vec();
-                if let Some(name) = proto.params.last() {
-                    frame.vars.push(name.clone(), Value::list(rest));
-                }
-            }
-        }
+        let frame_env =
+            self.take_call_env(&closure.env, &proto.params, args, consumed, proto.variadic);
         // Every active frame is a mark root: even frames without closure
         // literals can hold values (lists, maps, closures) in their locals.
-        // The extra reference is released before `finish_env`, so pooling of
-        // fresh frames still works.
-        let frame_env = env.clone();
+        // `frame_env` owns the frame and is cloned for the active list and for
+        // `exec`, so a fresh frame can still be pooled after it finishes.
         let previous = if proto.has_closures {
             Some(self.current_protos.clone())
         } else {
@@ -372,14 +368,13 @@ impl Vm {
         let env_mark = self.active_envs.len();
         self.active_envs.push(frame_env.clone());
         let mut stack = self.take_stack();
-        let result = self.exec(proto, env.clone(), argc, &mut stack);
+        let result = self.exec(proto, frame_env.clone(), argc, &mut stack);
         self.return_stack(stack);
         self.active_envs.truncate(env_mark);
         self.call_depth -= 1;
         if let Some(previous) = previous {
             self.current_protos = previous;
         }
-        drop(env);
         self.finish_env(frame_env, result.as_ref().ok());
         if pin_mark != usize::MAX {
             self.pinned.truncate(pin_mark);
@@ -397,7 +392,23 @@ impl Vm {
             return Err(RuntimeError::new("internal stack underflow while calling"));
         }
         let base = stack.len() - count;
+        // A Senion callee can trigger the cycle collector before returning.
+        // Keep the caller's partially built list/map/call operands alive while
+        // that happens. Native calls are excluded: `native_depth` already
+        // suspends collection for their whole duration.
+        let pin_mark = if matches!(callee, Value::Closure(_))
+            && stack[..base].iter().any(|value| !value.is_immediate())
+        {
+            let mark = self.pinned.len();
+            self.pinned.extend_from_slice(&stack[..base]);
+            mark
+        } else {
+            usize::MAX
+        };
         let result = self.call_with_args(callee, &stack[base..]);
+        if pin_mark != usize::MAX {
+            self.pinned.truncate(pin_mark);
+        }
         stack.truncate(base);
         result
     }
@@ -781,15 +792,63 @@ impl Vm {
                     self.maybe_collect_cycles(stack.as_slice());
                 }
                 Op::CallNameBinaryConstArg(callee_name, arg_name, op, constant) => {
-                    let callee = vtry!(Env::get_cached(&env, callee_name, &instr.cache)
-                        .ok_or_else(|| {
-                            RuntimeError::new(format!("undefined name `{callee_name}`"))
-                        }));
-                    let left = vtry!(Env::get_cached(&env, arg_name, &instr.cache2).ok_or_else(
-                        || { RuntimeError::new(format!("undefined name `{arg_name}`")) }
-                    ));
-                    let arg = vtry!(self.binary_value(*op, left, const_to_value(constant)));
-                    let result = vtry!(self.call_with_args(callee, &[arg]));
+                    let callee =
+                        vtry!(
+                            Env::get_cached2(&env, callee_name, &instr.cache, &instr.cache3)
+                                .ok_or_else(|| {
+                                    RuntimeError::new(format!("undefined name `{callee_name}`"))
+                                })
+                        );
+                    let left = vtry!(Env::get_cached2(
+                        &env,
+                        arg_name,
+                        &instr.cache2,
+                        &instr.cache4
+                    )
+                    .ok_or_else(|| { RuntimeError::new(format!("undefined name `{arg_name}`")) }));
+                    let arg = match (left, *op, constant) {
+                        (Value::Int(a), BinCode::Sub, Const::Int(b)) => match a.checked_sub(*b) {
+                            Some(value) => Value::Int(value),
+                            None => vtry!(self.binary_value(
+                                BinCode::Sub,
+                                Value::Int(a),
+                                Value::Int(*b)
+                            )),
+                        },
+                        (Value::Int(a), BinCode::Add, Const::Int(b)) => match a.checked_add(*b) {
+                            Some(value) => Value::Int(value),
+                            None => vtry!(self.binary_value(
+                                BinCode::Add,
+                                Value::Int(a),
+                                Value::Int(*b)
+                            )),
+                        },
+                        (Value::Int(a), BinCode::Mul, Const::Int(b)) => match a.checked_mul(*b) {
+                            Some(value) => Value::Int(value),
+                            None => vtry!(self.binary_value(
+                                BinCode::Mul,
+                                Value::Int(a),
+                                Value::Int(*b)
+                            )),
+                        },
+                        (left, op, constant) => {
+                            vtry!(self.binary_value(op, left, const_to_value(constant)))
+                        }
+                    };
+                    let pin_mark = if matches!(callee, Value::Closure(_))
+                        && stack.iter().any(|value| !value.is_immediate())
+                    {
+                        let mark = self.pinned.len();
+                        self.pinned.extend_from_slice(stack);
+                        mark
+                    } else {
+                        usize::MAX
+                    };
+                    let result = self.call_with_args(callee, &[arg]);
+                    if pin_mark != usize::MAX {
+                        self.pinned.truncate(pin_mark);
+                    }
+                    let result = vtry!(result);
                     stack.push(result);
                     self.maybe_collect_cycles(stack.as_slice());
                 }
@@ -808,6 +867,12 @@ impl Vm {
                         }
                     };
                     if hit {
+                        // `when n < k then return n end` reads the same
+                        // binding twice otherwise, which is the hot base case
+                        // of recursive functions.
+                        if ret.as_deref() == Some(name.as_ref()) {
+                            return Ok(left);
+                        }
                         let value = match ret {
                             Some(ret) => vtry!(Env::get_cached(&env, ret, &instr.cache2)
                                 .ok_or_else(|| {
@@ -956,14 +1021,18 @@ impl Vm {
                 },
                 Op::BindPat(pattern) => {
                     let value = pop!();
-                    vtry!(self.bind_pattern(&env, pattern, value));
+                    match pattern {
+                        Pat::Wildcard => {}
+                        Pat::Bind(name) => Env::define_str(&env, name, value),
+                        pattern => vtry!(self.bind_pattern(&env, pattern, value)),
+                    }
                 }
                 Op::TryPat(pattern, target) => {
                     let value = pop!();
                     let mut bindings = Vec::new();
                     if self.match_pattern(pattern, &value, &mut bindings) {
                         for (name, value) in bindings {
-                            Env::define(&env, name, value);
+                            Env::define_str(&env, &name, value);
                         }
                     } else {
                         jump_to = Some(*target);
@@ -1201,7 +1270,7 @@ impl Vm {
             )));
         }
         for (name, value) in bindings {
-            Env::define(env, name, value);
+            Env::define_str(env, &name, value);
         }
         Ok(())
     }
@@ -1338,6 +1407,40 @@ impl Vm {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn not_callable(value: &Value) -> RuntimeError {
+    RuntimeError::new(format!("cannot call a value of type {}", value.type_name()))
+}
+
+#[cold]
+#[inline(never)]
+fn stack_overflow_error(name: &str) -> RuntimeError {
+    RuntimeError::new(format!("call stack overflow while calling `{name}`"))
+}
+
+#[cold]
+#[inline(never)]
+fn arity_error(proto: &FunctionProto, argc: usize) -> RuntimeError {
+    let fixed = proto.fixed_params();
+    let expected = if proto.variadic {
+        if proto.required == fixed {
+            format!("at least {} argument(s)", proto.required)
+        } else {
+            format!("{} to {} argument(s)", proto.required, fixed)
+        }
+    } else if proto.required == fixed {
+        format!("{} argument(s)", fixed)
+    } else {
+        format!("{} to {} argument(s)", proto.required, fixed)
+    };
+    RuntimeError::new(format!(
+        "function `{}` expects {expected}, got {argc}",
+        proto.name
+    ))
+}
+
+#[inline]
 fn const_to_value(constant: &Const) -> Value {
     match constant {
         Const::Nil => Value::Nil,
@@ -1661,8 +1764,11 @@ fn floor_div_values(left: Value, right: Value) -> VResult<Value> {
         if *b == 0 {
             return Err(RuntimeError::new("division by zero"));
         }
-        let (q, _) = div_floor_big(&BigInt::from(*a), &BigInt::from(*b));
-        return Ok(crate::value::bigint_value(q));
+        let (q, _) = div_floor_i128(*a, *b);
+        return match i64::try_from(q) {
+            Ok(value) => Ok(Value::Int(value)),
+            Err(_) => Ok(crate::value::bigint_value(BigInt::from(q))),
+        };
     }
     if let Some((a, b)) = int_operands(&left, &right) {
         if b.is_zero() {
@@ -1683,8 +1789,9 @@ fn modulo_values(left: Value, right: Value) -> VResult<Value> {
         if *b == 0 {
             return Err(RuntimeError::new("modulo by zero"));
         }
-        let (_, r) = div_floor_big(&BigInt::from(*a), &BigInt::from(*b));
-        return Ok(crate::value::bigint_value(r));
+        let (_, r) = div_floor_i128(*a, *b);
+        // For two i64 operands the remainder always fits in i64.
+        return Ok(Value::Int(r as i64));
     }
     if let Some((a, b)) = int_operands(&left, &right) {
         if b.is_zero() {
@@ -1698,6 +1805,20 @@ fn modulo_values(left: Value, right: Value) -> VResult<Value> {
         return Err(RuntimeError::new("modulo by zero"));
     }
     Ok(Value::Float(a - (a / b).floor() * b))
+}
+
+/// Fast floor division/remainder for small integers. i128 also covers the
+/// overflowing `i64::MIN / -1` case, which then promotes normally.
+fn div_floor_i128(a: i64, b: i64) -> (i128, i128) {
+    let a = a as i128;
+    let b = b as i128;
+    let mut q = a / b;
+    let mut r = a % b;
+    if r != 0 && ((r < 0) != (b < 0)) {
+        q -= 1;
+        r += b;
+    }
+    (q, r)
 }
 
 /// Euclidean floor division for arbitrary-precision integers: the remainder

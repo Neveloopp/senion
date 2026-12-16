@@ -103,6 +103,8 @@ test("llamada opcional", fn()
     ficha := {saludar: fn(nombre) return "hola " + nombre end}
     assert(ficha.saludar?.("Ana") == "hola Ana")
     assert(ficha?.inexistente?.() == nil)
+    assert(ficha.inexistente?.(panic("no debe evaluarse")) == nil)
+    assert(ficha["inexistente"]?.(panic("no debe evaluarse")) == nil)
     assert((nada?.() ?? "sin función") == "sin función")
 end)
 
@@ -127,6 +129,23 @@ test("control de flujo", fn()
 
     etiqueta := when i == 3 then "tres" otherwise "otro" end
     assert(etiqueta == "tres")
+end)
+
+test("ámbito de for con y sin cierres", fn()
+    for i in 0..3 do
+        cuadrado := i * i
+        assert(cuadrado == i * i)
+    end
+    # El ámbito único del bucle tampoco deja escapar la variable.
+    assert(attempt(fn() return i end).ok == false)
+
+    capturas := []
+    for j in 0..3 do
+        push(capturas, fn() return j end)
+    end
+    assert(capturas[0]() == 0)
+    assert(capturas[1]() == 1)
+    assert(capturas[2]() == 2)
 end)
 
 test("asignación compuesta e índices", fn()

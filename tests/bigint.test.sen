@@ -29,6 +29,16 @@ test("asignación compuesta entre variables promueve al desbordar", fn()
     assert(grande == 200000000000000000000)
 end)
 
+test("división y módulo i64 conservan el signo y los bordes", fn()
+    assert(-7 // 3 == -3)
+    assert(-7 % 3 == 2)
+    assert(7 // -3 == -3)
+    assert(7 % -3 == -2)
+    min := -9223372036854775808
+    assert(min // -1 == 9223372036854775808)
+    assert(min % -1 == 0)
+end)
+
 test("división, módulo y bit a bit con enteros grandes", fn()
     grande := 100000000000000000000
     assert(grande // 7 == 14285714285714285714)

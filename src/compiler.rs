@@ -105,8 +105,18 @@ impl FnCtx {
 
 struct LoopCtx {
     continue_target: usize,
-    scope_per_iteration: bool,
+    scope: LoopScope,
     break_patches: Vec<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoopScope {
+    None,
+    /// One fresh environment per iteration so closures capture that value.
+    PerIteration,
+    /// One environment around the whole loop: no per-iteration allocation,
+    /// while the loop variable still does not leak into the outer scope.
+    PerLoop,
 }
 
 struct Compiler {
@@ -227,7 +237,7 @@ impl Compiler {
                 let loop_ctx = ctx.loops.last_mut().ok_or_else(|| {
                     Diagnostic::error("`break` can only be used inside a loop", pos)
                 })?;
-                if loop_ctx.scope_per_iteration {
+                if loop_ctx.scope == LoopScope::PerIteration {
                     ctx.emit(Op::ExitScope, pos);
                 }
                 let jump = ctx.emit(Op::Jump(0), pos);
@@ -243,9 +253,9 @@ impl Compiler {
                     let loop_ctx = ctx.loops.last().ok_or_else(|| {
                         Diagnostic::error("`continue` can only be used inside a loop", pos)
                     })?;
-                    (loop_ctx.continue_target, loop_ctx.scope_per_iteration)
+                    (loop_ctx.continue_target, loop_ctx.scope)
                 };
-                if scoped {
+                if scoped == LoopScope::PerIteration {
                     ctx.emit(Op::ExitScope, pos);
                 }
                 ctx.emit(Op::Jump(target), pos);
@@ -272,7 +282,7 @@ impl Compiler {
         let exit = ctx.emit(Op::JumpIfFalse(0), pos);
         ctx.loops.push(LoopCtx {
             continue_target: start,
-            scope_per_iteration: false,
+            scope: LoopScope::None,
             break_patches: Vec::new(),
         });
         let result = self.block_stmt(ctx, body);
@@ -297,22 +307,40 @@ impl Compiler {
     ) -> PResult<()> {
         self.expr(ctx, iter)?;
         ctx.emit(Op::IterInit, pos);
+        // Per-iteration environments are only required when the body creates
+        // a closure. Otherwise one scope around the whole loop preserves name
+        // visibility without allocating an Rc<RefCell<Env>> per item.
+        let scope = if stmts_have_closure(body) {
+            LoopScope::PerIteration
+        } else {
+            LoopScope::PerLoop
+        };
+        if scope == LoopScope::PerLoop {
+            ctx.emit(Op::EnterScope, pos);
+        }
         let start = ctx.here();
         let exhausted = ctx.emit(Op::IterNext(0), pos);
-        ctx.emit(Op::EnterScope, pos);
+        if scope == LoopScope::PerIteration {
+            ctx.emit(Op::EnterScope, pos);
+        }
         ctx.emit(Op::BindPat(to_pat(pattern)), pos);
         ctx.loops.push(LoopCtx {
             continue_target: start,
-            scope_per_iteration: true,
+            scope,
             break_patches: Vec::new(),
         });
         let result = self.block_stmt(ctx, body);
         let loop_ctx = ctx.loops.pop().unwrap();
         result?;
-        ctx.emit(Op::ExitScope, pos);
+        if scope == LoopScope::PerIteration {
+            ctx.emit(Op::ExitScope, pos);
+        }
         ctx.emit(Op::Jump(start), pos);
         let cleanup = ctx.here();
         ctx.patch(exhausted, cleanup);
+        if scope == LoopScope::PerLoop {
+            ctx.emit(Op::ExitScope, pos);
+        }
         ctx.emit(Op::Pop, pos); // iterator
         for patch in loop_ctx.break_patches {
             ctx.patch(patch, cleanup);
@@ -548,7 +576,14 @@ impl Compiler {
                 ctx.emit(Op::Call(args.len()), expr.pos);
             }
             ExprKind::OptionalCall { callee, args } => {
-                self.expr(ctx, callee)?;
+                // `m.f?.()` is optional also when the key/index is absent, not
+                // only when it exists with a nil value. As with `??`, compile
+                // the callee chain in safe-access mode; arguments stay lazy.
+                let previous = ctx.safe_access;
+                ctx.safe_access = true;
+                let callee_result = self.expr(ctx, callee);
+                ctx.safe_access = previous;
+                callee_result?;
                 let call_jump = ctx.emit(Op::JumpIfNotNil(0), expr.pos);
                 // Callee is nil: the arguments are not evaluated and the
                 // whole expression is nil.
@@ -819,6 +854,72 @@ fn to_const(lit: &Lit) -> Const {
         Lit::BigInt(n) => Const::BigInt(n.clone()),
         Lit::Float(f) => Const::Float(*f),
         Lit::Text(s) => Const::Text(s.clone()),
+    }
+}
+
+/// Whether a loop body can create a closure. Only those bodies need a fresh
+/// environment per iteration; this syntactic check keeps ordinary `for` loops
+/// allocation-free without changing their variable visibility.
+fn stmts_have_closure(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match &stmt.kind {
+        StmtKind::Fn { .. } => true,
+        StmtKind::Define { value, .. } => expr_has_closure(value),
+        StmtKind::Assign { target, value, .. } => {
+            expr_has_closure(target) || expr_has_closure(value)
+        }
+        StmtKind::Expr(expr) => expr_has_closure(expr),
+        StmtKind::While { cond, body, .. } => expr_has_closure(cond) || stmts_have_closure(body),
+        StmtKind::For { iter, body, .. } => expr_has_closure(iter) || stmts_have_closure(body),
+        StmtKind::Return(value) => value.as_ref().is_some_and(expr_has_closure),
+        StmtKind::Export(inner) => stmts_have_closure(std::slice::from_ref(inner.as_ref())),
+        StmtKind::Break | StmtKind::Continue | StmtKind::Use { .. } => false,
+    })
+}
+
+fn expr_has_closure(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Lambda { .. } => true,
+        ExprKind::Interp(parts) => parts.iter().any(|part| match part {
+            InterpPart::Text(_) => false,
+            InterpPart::Expr(expr) => expr_has_closure(expr),
+        }),
+        ExprKind::List(items) => items.iter().any(expr_has_closure),
+        ExprKind::Map(entries) => entries.iter().any(|(_, value)| expr_has_closure(value)),
+        ExprKind::Call { callee, args } | ExprKind::OptionalCall { callee, args } => {
+            expr_has_closure(callee) || args.iter().any(expr_has_closure)
+        }
+        ExprKind::Index { obj, index } | ExprKind::OptionalIndex { obj, index } => {
+            expr_has_closure(obj) || expr_has_closure(index)
+        }
+        ExprKind::Field { obj, .. } | ExprKind::OptionalField { obj, .. } => expr_has_closure(obj),
+        ExprKind::Unary { expr, .. } => expr_has_closure(expr),
+        ExprKind::Binary { lhs, rhs, .. } => expr_has_closure(lhs) || expr_has_closure(rhs),
+        ExprKind::When {
+            branches,
+            otherwise,
+        } => {
+            branches
+                .iter()
+                .any(|branch| expr_has_closure(&branch.cond) || stmts_have_closure(&branch.body))
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|body| stmts_have_closure(body))
+        }
+        ExprKind::Match {
+            subject,
+            cases,
+            otherwise,
+        } => {
+            expr_has_closure(subject)
+                || cases.iter().any(|case| {
+                    case.guard.as_ref().is_some_and(expr_has_closure)
+                        || stmts_have_closure(&case.body)
+                })
+                || otherwise
+                    .as_ref()
+                    .is_some_and(|body| stmts_have_closure(body))
+        }
+        ExprKind::Lit(_) | ExprKind::Ident(_) => false,
     }
 }
 

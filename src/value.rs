@@ -379,6 +379,7 @@ fn env_at(env: &EnvRef, depth: usize) -> Option<EnvRef> {
     Some(cur)
 }
 
+#[inline]
 fn lookup_cached(
     env: &EnvRef,
     name: &str,
@@ -395,32 +396,95 @@ fn lookup_cached(
                     return Some(value.clone());
                 }
             }
-        } else {
-            // An outer lookup must yield to a local binding that appeared
-            // after the cache was filled. Bindings are only appended to a
-            // frame while it runs, so an unchanged length means nothing new
-            // can shadow the cached name and the local scan can be skipped.
-            let len = env.borrow().vars.len() as u64;
-            if count.is_none_or(|count| count.get() != len) {
-                if let Some(index) = env.borrow().vars.index_of(name) {
-                    let value = env.borrow().vars.entries[index].1.clone();
-                    cache.set(index as u64);
-                    return Some(value);
+        } else if depth == 1 {
+            // Global functions and top-level values are one parent away from
+            // every call frame; keep that path inline while it is warm.
+            let borrowed = env.borrow();
+            if count.is_some_and(|count| count.get() == borrowed.vars.len() as u64) {
+                if let Some(parent) = borrowed.parent.as_ref() {
+                    let parent = parent.borrow();
+                    if let Some((key, value)) = parent.vars.entries.get(index) {
+                        if &**key == name {
+                            return Some(value.clone());
+                        }
+                    }
                 }
-                if let Some(count) = count {
-                    count.set(len);
+            } else {
+                return lookup_outer(env, name, cache, count, depth, index);
+            }
+        } else {
+            return lookup_outer(env, name, cache, count, depth, index);
+        }
+    }
+    lookup_uncached(env, name, cache, count)
+}
+
+/// Outer-cache validation (depth >= 1). Kept out of line so the local fast
+/// path inlines into every variable-reading instruction.
+fn lookup_outer(
+    env: &EnvRef,
+    name: &str,
+    cache: &Cell<u64>,
+    count: Option<&Cell<u64>>,
+    depth: usize,
+    index: usize,
+) -> Option<Value> {
+    // An outer lookup must yield to a local binding that appeared after the
+    // cache was filled. Bindings are only appended to a frame while it runs,
+    // so an unchanged length means nothing new can shadow the cached name and
+    // the local scan can be skipped.
+    let borrowed = env.borrow();
+    let len = borrowed.vars.len() as u64;
+    if count.is_none_or(|count| count.get() != len) {
+        if let Some(local) = borrowed.vars.index_of(name) {
+            let value = borrowed.vars.entries[local].1.clone();
+            cache.set(local as u64);
+            return Some(value);
+        }
+        if let Some(count) = count {
+            count.set(len);
+        }
+    }
+    // The parent chain is read through the immutable borrow for the common
+    // depths; cloning `Rc`s here shows up in recursive calls.
+    if depth == 1 {
+        if let Some(parent) = borrowed.parent.as_ref() {
+            let parent = parent.borrow();
+            if let Some((key, value)) = parent.vars.entries.get(index) {
+                if &**key == name {
+                    return Some(value.clone());
                 }
             }
-            if let Some(target) = env_at(env, depth) {
-                let borrowed = target.borrow();
-                if let Some((key, value)) = borrowed.vars.entries.get(index) {
+        }
+    } else if depth == 2 {
+        if let Some(parent) = borrowed.parent.as_ref() {
+            let parent = parent.borrow();
+            if let Some(grandparent) = parent.parent.as_ref() {
+                let grandparent = grandparent.borrow();
+                if let Some((key, value)) = grandparent.vars.entries.get(index) {
                     if &**key == name {
                         return Some(value.clone());
                     }
                 }
             }
         }
+    } else if let Some(target) = env_at(env, depth) {
+        let target = target.borrow();
+        if let Some((key, value)) = target.vars.entries.get(index) {
+            if &**key == name {
+                return Some(value.clone());
+            }
+        }
     }
+    lookup_uncached(env, name, cache, count)
+}
+
+fn lookup_uncached(
+    env: &EnvRef,
+    name: &str,
+    cache: &Cell<u64>,
+    count: Option<&Cell<u64>>,
+) -> Option<Value> {
     let mut depth = 0usize;
     let mut cur = env.clone();
     loop {
@@ -551,6 +615,7 @@ impl Env {
         lookup_cached(env, name, &Cell::new(NO_CACHE), None)
     }
 
+    #[inline]
     pub fn get_cached(env: &EnvRef, name: &str, cache: &Cell<u64>) -> Option<Value> {
         lookup_cached(env, name, cache, None)
     }
@@ -558,6 +623,7 @@ impl Env {
     /// Like [`Env::get_cached`], but also remembers how many local bindings the
     /// frame had when the outer cache was filled, so later lookups can skip the
     /// shadow-scan while the frame keeps its bindings stable.
+    #[inline]
     pub fn get_cached2(
         env: &EnvRef,
         name: &str,
@@ -574,6 +640,18 @@ impl Env {
             env.vars.entries[index].1 = value;
         } else {
             env.vars.entries.push((name, value));
+        }
+    }
+
+    /// Define or replace a binding without allocating a new `Rc<str>` when
+    /// the name is already present. Loop patterns reuse the same name on every
+    /// iteration and would otherwise allocate just to update the value.
+    pub fn define_str(env: &EnvRef, name: &str, value: Value) {
+        let mut env = env.borrow_mut();
+        if let Some(index) = env.vars.index_of(name) {
+            env.vars.entries[index].1 = value;
+        } else {
+            env.vars.entries.push((Rc::from(name), value));
         }
     }
 
@@ -736,8 +814,9 @@ pub enum IterState {
         index: usize,
     },
     Range {
-        range: RangeValue,
-        index: usize,
+        current: i128,
+        step: i128,
+        remaining: usize,
     },
 }
 
@@ -765,8 +844,9 @@ impl IterState {
                 index: 0,
             }),
             Value::Range(r) => Ok(IterState::Range {
-                range: (**r).clone(),
-                index: 0,
+                current: r.start as i128,
+                step: r.step as i128,
+                remaining: r.len(),
             }),
             other => Err(format!("{} is not iterable", other.type_name())),
         }
@@ -798,10 +878,18 @@ impl Iterator for IterState {
                 *index += 1;
                 Some(Value::list(vec![Value::text(k), v]))
             }
-            IterState::Range { range, index } => {
-                let n = range.at(*index)?;
-                *index += 1;
-                Some(Value::Int(n))
+            IterState::Range {
+                current,
+                step,
+                remaining,
+            } => {
+                if *remaining == 0 {
+                    return None;
+                }
+                let value = i64::try_from(*current).ok()?;
+                *current += *step;
+                *remaining -= 1;
+                Some(Value::Int(value))
             }
         }
     }
@@ -849,6 +937,23 @@ impl Value {
 
     pub fn map_from(pairs: impl IntoIterator<Item = (String, Value)>) -> Value {
         Value::map(pairs.into_iter().collect::<Map>())
+    }
+
+    /// Values that cannot contain environments or containers with closures.
+    /// A caller operand stack made only of these needs no cycle-collector pin.
+    #[inline]
+    pub fn is_immediate(&self) -> bool {
+        matches!(
+            self,
+            Value::Nil
+                | Value::Bool(_)
+                | Value::Int(_)
+                | Value::BigInt(_)
+                | Value::Float(_)
+                | Value::Text(_)
+                | Value::Bytes(_)
+                | Value::Range(_)
+        )
     }
 
     pub fn type_name(&self) -> &'static str {

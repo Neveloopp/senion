@@ -65,6 +65,24 @@ end
 assert(guardados[0](0) == 0)
 assert(guardados[@N@ - 1](0) == @N@ - 1)
 
+# Un literal a medias también es una raíz: heavy() fuerza una recolección
+# mientras el primer cierre solo existe en la pila del llamador.
+fn heavy()
+    temporales := map(range(5000), i -> make_adder(i))
+    return temporales[0](0)
+end
+pair := [make_adder(10), heavy()]
+assert(pair[0](1) == 11)
+tabla := {a: make_adder(10), b: heavy()}
+assert(tabla.a(1) == 11)
+fn dentro_de_funcion()
+    return [make_adder(10), heavy()]
+end
+dentro := dentro_de_funcion()
+assert(dentro[0](1) == 11)
+anidado := [[make_adder(10)], heavy()]
+assert(anidado[0][0](1) == 11)
+
 echo("ok")
 '''
 

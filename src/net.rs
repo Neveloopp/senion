@@ -1241,9 +1241,14 @@ fn serve_connection(
             }
             Ok(None) => break,
             Err(error) => {
+                let status = if error == "request body too large" {
+                    413
+                } else {
+                    400
+                };
                 let _ = write_simple_response(
                     &mut stream,
-                    400,
+                    status,
                     "text/plain; charset=utf-8",
                     &format!("bad request: {error}"),
                     &[],
@@ -1898,6 +1903,7 @@ fn reason_phrase(status: i64) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        413 => "Payload Too Large",
         418 => "I'm a teapot",
         422 => "Unprocessable Entity",
         429 => "Too Many Requests",

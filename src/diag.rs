@@ -1,4 +1,5 @@
 use std::fmt;
+use std::ops::{Deref, DerefMut};
 
 /// A source position. Lines are 1-based, files index the program source map.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -137,29 +138,60 @@ pub struct TraceFrame {
     pub pos: Option<Pos>,
 }
 
-/// A runtime failure with source position and a call trace.
+/// Payload of a runtime failure. Kept behind a pointer in [`RuntimeError`] so
+/// `Result<Value, RuntimeError>` stays small; the VM returns it from every
+/// fallible operation and a 56-byte error payload would be copied on the hot
+/// path even when nothing fails.
 #[derive(Clone, Debug)]
-pub struct RuntimeError {
+pub struct RuntimeErrorData {
     pub message: String,
     pub pos: Option<Pos>,
     pub frames: Vec<TraceFrame>,
 }
 
+/// A runtime failure with source position and a call trace.
+#[derive(Clone, Debug)]
+pub struct RuntimeError {
+    inner: Box<RuntimeErrorData>,
+}
+
+impl Deref for RuntimeError {
+    type Target = RuntimeErrorData;
+
+    fn deref(&self) -> &RuntimeErrorData {
+        &self.inner
+    }
+}
+
+impl DerefMut for RuntimeError {
+    fn deref_mut(&mut self) -> &mut RuntimeErrorData {
+        &mut self.inner
+    }
+}
+
 impl RuntimeError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
-            message: message.into(),
-            pos: None,
-            frames: Vec::new(),
+            inner: Box::new(RuntimeErrorData {
+                message: message.into(),
+                pos: None,
+                frames: Vec::new(),
+            }),
         }
     }
 
     pub fn at(message: impl Into<String>, pos: Pos) -> Self {
         Self {
-            message: message.into(),
-            pos: Some(pos),
-            frames: Vec::new(),
+            inner: Box::new(RuntimeErrorData {
+                message: message.into(),
+                pos: Some(pos),
+                frames: Vec::new(),
+            }),
         }
+    }
+
+    pub fn into_message(self) -> String {
+        self.inner.message
     }
 
     pub fn render(&self, sources: &SourceMap) -> String {

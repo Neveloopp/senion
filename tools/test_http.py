@@ -35,7 +35,7 @@ handler := fn(req)
     end
     return web.not_found()
 end
-web.serve(@PORT@, handler, {host: "127.0.0.1", log: false})
+web.serve(@PORT@, handler, {host: "127.0.0.1", log: false, max_body: 1024})
 '''
 
 COMPOSED = r'''
@@ -302,6 +302,16 @@ def main():
                 b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\nabc"
             )
             assert raw_status_bytes("127.0.0.1", port, smuggled) == 400
+            oversized = (
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 20971520\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            assert raw_status_bytes("127.0.0.1", port, oversized) == 413
+            oversized_chunked = (
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n\r\n801\r\n" + b"x" * 2049 + b"\r\n0\r\n\r\n"
+            )
+            assert raw_status_bytes("127.0.0.1", port, oversized_chunked) == 413
             chunked = (
                 b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n"
                 b"Connection: close\r\n\r\n"
