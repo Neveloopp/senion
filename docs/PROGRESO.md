@@ -1,4 +1,4 @@
-# Progreso de la auditoría de Senion 1.0.0-beta.7
+# Progreso de la auditoría de Senion 1.0.0-beta.8
 
 ## Instrucciones permanentes
 
@@ -44,7 +44,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 
 | ID | Sev. | Estado | Commit | Prueba | Notas |
 | --- | --- | --- | --- | --- | --- |
-| B-01 | Crítico | completado | (commit B-01) | `tools/test_gc.py`, `tests/cycles.test.sen` | Recolección suspendida mientras hay nativas activas; `release_scope` eliminado (era cuadrático e incompleto); 1000/5000/20000 cierres vivos correctos |
+| B-01 | Crítico | completado | (commit B-01) + corrección beta.8 | `tools/test_gc.py`, `tests/cycles.test.sen` | Recolección suspendida mientras hay nativas activas; `release_scope` eliminado (era cuadrático e incompleto); 1000/5000/20000 cierres vivos correctos. **Reabierto por el usuario** (literal a medias): valores no inmediatos de la pila del llamante fijados como raíces en `call_from_stack`/`CallNameBinaryConstArg`; pruebas de `[make_adder(10), heavy()]`, mapa, `return` y listas anidadas pasan con el colector activo |
 | B-02 | Media | completado | (commit B-02) | `tools/test_http.py` | 404 en recorrido de ruta |
 | B-03 | Media | completado | (commit B-03) | `tools/test_http.py` | chunked de entrada |
 | B-04 | Media | completado | (commit B-04) | `src/lexer.rs` | BOM UTF-8 |
@@ -70,7 +70,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-03 | — | completado | (commit L-03) | `tests/text.test.sen` | espacio `regex` con motor lineal |
 | L-04 | — | completado | (commit L-04) | `tests/core.test.sen` | `format` usa la misma conversión que la interpolación |
 | L-05 | — | completado | (commit L-05) | `tests/modules.test.sen` | `export` y `use "archivo" as nombre` |
-| L-06 | — | completado | (commit L-06) | `tests/core.test.sen` | `f?.(...)` con cortocircuito |
+| L-06 | — | completado | (commit L-06) + corrección beta.8 | `tests/core.test.sen` | `f?.(...)` con cortocircuito. **Reabierto**: `m.f?.(1)` con campo/índice ausente ahora compila el destinatario en modo de acceso seguro y devuelve `nil` sin evaluar argumentos |
 | L-07 | — | completado | (commit L-07/perf) | `tests/bigint.test.sen` + `tools/bench.py` | enteros arbitrarios con promoción al desbordar; ruta rápida sin `BigInt` |
 | L-08 | — | completado | (commit L-08) | `tests/core.test.sen` | `attempt` devuelve `error_info` estructurado |
 | L-09 | — | completado | (commit B-10/L-09) | `tests/tasks.test.sen`, `tools/test_tasks.py` | `tasks.spawn`/`join` y canales con copia profunda |
@@ -78,10 +78,12 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-11 | — | completado | (commit L-11) | `tools/test_http.py` | keep-alive, pipeline y TLS de servidor |
 | P-01 | — | completado | beta.5 | `tools/bench.py` | mapa híbrido |
 | P-02 | — | completado | (commit P-02/P-03) | `tools/bench.py` | cierres rápidos |
-| P-03 | — | completado | (commit P-02/P-03/perf) | `tools/bench.py` | bucle en función 3,10× CPython en CI (gate 4×; ~1,9× local) |
+| P-03 | — | completado | beta.8 (mimalloc + ruta rápida) | `tools/bench.py` | **Reabierto** por el usuario: gate real ≤3× CPython 3.13 (no 4×) sobre el binario musl publicado. `for` 10M en función 504,8 ms (1,67×; antes 8,6 s), `while i % 7` 1050,7 ms (1,27×; antes 3,4 s), 500k llamadas 279,0 ms (1,92×), 400k claves 608,8 ms (2,53×). Todas las comparaciones ≤3× |
+| F11 | — | completado | beta.8 | `tools/bench.py` | Binario musl estático con `mimalloc` global y `MI_DEFAULT_ARENA_EAGER_COMMIT=0`; 6,31 MiB y RSS de «hola mundo» 2,9 MiB; antes el asignador musl era ~2,6× más lento que glibc en código que reserva |
+| HTTP-413 | Menor | completado | beta.8 | `tools/test_http.py` | **Reabierto**: POST de 20 MB (y chunked sobredimensionado) devuelve `413 Payload Too Large` en vez de 400/503 |
 | P-04 | — | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
-| D-01 | — | completado | (commit D) | CHANGELOG + PROGRESO.md | lista viva de abiertos |
-| D-02 | — | completado | (commit D) | CHANGELOG | afirmación corregida |
+| D-01 | — | completado | (commit D) + beta.8 | CHANGELOG + PROGRESO.md + docs | **Reabierto**: documentación corregida contra la realidad (TLS/servidor, multipart, 2000 marcos, `for`, sin constantes, escapes, `regex`/`tasks`, compilador de C/`mimalloc`/Zig, versión beta.8) |
+| D-02 | — | completado | (commit D) + beta.8 | CHANGELOG + docs/rendimiento.md | **Reabierto**: `rendimiento.md` reescrito con cifras reales (6,31 MiB, gates 3×/8 MiB); CHANGELOG beta.8 honesto; beta.7 no se reescribe |
 | D-03 | — | completado | (commit D) | `git log` | commits con saltos reales |
 | D-04 | — | completado | (commit B-01) | `tools/test_gc.py` | cierres en nativas cubiertos |
 | G-FUZZ | Puerta | completado | (commit G-FUZZ) | `fuzz/` + `tools/fuzz_smoke.py` | cargo-fuzz real: 1.729.144 + 251.175 entradas sin caídas |
@@ -89,12 +91,14 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | G-LOCK | Puerta | completado | (commit S-02) | `tools/test_upgrade.py` | releases firmadas y verificadas por instaladores y `sen upgrade` |
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
 | G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
-| G-PERF | Puerta | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
-| G-RELEASE | Puerta | completado | beta.6: `ad1ceed`; beta.7: `59502b9` | workflows `Release` 49660565391 y 49686687029 + verificación independiente | ambos tags verificados; beta.7 además ejecuta `test_tasks` desde el binario publicado |
+| G-PERF | Puerta | completado | beta.8 | `tools/bench.py` | Gates reales: ≤3× CPython 3.13 en 7 casos (incluidos `for` 10M, `i % 7`, 500k llamadas y 400k claves), RSS y binario ≤8 MiB con TLS; CI musl con Zig 0.17.1 y Python 3.13. «All enforced budgets hold.» |
+| G-RELEASE | Puerta | en curso | beta.6: `ad1ceed`; beta.7: `59502b9`; beta.8: pendiente de publicar | workflows `Release` 49660565391 y 49686687029 + verificación independiente | beta.6 y beta.7 verificados; beta.8 pendiente de tag, workflow y verificación de assets/instaladores/`sen upgrade` |
 
 ## Decisiones de diseño y aprobaciones
 
-El usuario revisó las decisiones el 2026-12-15. **B-05, B-08, B-09 y S-03 quedaron aprobadas.** **B-10/L-09 no se aprobó como limitación de diseño:** se reabrió y se implementó el espacio `tasks`.
+Evidencia verificada en `/home/container/.local/share/opencode/opencode.db`, tabla `session_message`, mensaje `msg_27bd5d260001Wy7u6Imr0WdSt9`: `content[2].state.metadata.answers` = `[["Aprobar (Recommended)"], ["Aprobar (Recommended)"], ["Aprobar (Recommended)"], ["Reabrir y cambiar"], ["Aprobar (Recommended)"]]`, en el orden B-05, B-08, B-09, B-10/L-09, S-03. **B-05, B-08, B-09 y S-03 quedaron aprobadas.** **B-10/L-09 no se aprobó como limitación de diseño:** se reabrió y se implementó el espacio `tasks`.
+
+El usuario reabrió además los puntos de `msg_27cb0d074001BsJmoxbZOBl9h9`: B-01 con literales a medias, F11/P-03 (velocidad del musl publicado y gate de 3×), documentación falsa/desactualizada (incluida la supuesta aprobación), POST de 20 MB que devolvía 400 en vez de 413 y `m.f?.(1)` con clave ausente. Confirmó que `:=` redefine en silencio por decisión aprobada (B-09).
 
 **Decisiones de diseño aprobadas:**
 
@@ -152,3 +156,8 @@ El usuario revisó las decisiones el 2026-12-15. **B-05, B-08, B-09 y S-03 queda
 - Aprobaciones (2026-12-15): el usuario aprobó B-05, B-08, B-09 y S-03. Rechazó mantener B-10/L-09 como limitación de diseño y pidió implementar concurrencia.
 - B-10/L-09: nuevo espacio `tasks` con `spawn`, `join`, `alive`, `channel`, `send`, `recv` y `close`. Cada trabajador compila un archivo en una VM nueva con pila de 64 MB; no cruza ningún `Rc` ni cierre. Los canales son colas acotadas con plazos y copia profunda de datos (BigInt y bytes incluidos). Pruebas: `tests/tasks.test.sen` (60 pruebas de lenguaje en total), cuatro pruebas Rust de conversión y sincronización, y `tools/test_tasks.py`, donde un WebSocket en una tarea envía un evento a un handler de `web.serve` en otra.
 - G-RELEASE (beta.7): tag anotado `v1.0.0-beta.7` sobre `59502b9`, publicado por el workflow `Release` 49686687029 (seis builds y `Publish release`, todo verde). Verificación independiente: `sha256sum -c SHA256SUMS` (9/9), Ed25519 con OpenSSL y `sen verify-release`, GPG con la misma clave pública documentada, `install.sh` con firma obligatoria y `sen upgrade` instalando `sen 1.0.0-beta.7`. `install.ps1` es idéntico al validado en CI Windows y el zip está íntegro. Además, `tools/test_tasks.py` pasa usando el binario Linux descargado de la release y un canal devuelve `42` en ese binario.
+- B-01 (reapertura, beta.8): reproducido `pair := [make_adder(10), heavy()]` → `undefined name n` con el colector activo y `11` con `SENION_NO_CYCLE_COLLECT=1`; ídem mapa, `return [mk(), heavy()]` y listas anidadas. Causa: los valores en la pila de operandos del llamante no eran raíces. Arreglo: fijar como raíces los valores no inmediatos (`Value::is_immediate`) de la pila mientras corre un cierre en `call_from_stack` y `CallNameBinaryConstArg`; el pin se omite si todos los operandos son inmediatos. Pruebas añadidas en `tools/test_gc.py`; pasan y el colector sigue activo.
+- L-06 (reapertura, beta.8): `m.f?.(1)` con `f` ausente fallaba; el destinatario de `OptionalCall` ahora se compila en modo `safe_access` (campo o índice ausente → `nil` sin evaluar argumentos). Pruebas en `tests/core.test.sen`.
+- HTTP-413 (beta.8): `POST` de 20 MB devolvía 400; `src/net.rs` distingue el error de cuerpo demasiado grande y responde `413 Payload Too Large` con la frase `Payload Too Large`, tanto por `Content-Length` como por `Transfer-Encoding: chunked` sobredimensionado. Pruebas crudas en `tools/test_http.py`.
+- F11/P-03 (beta.8): el binario musl estático usaba el asignador de musl, ~2,6× más lento que glibc en código que reserva. Se añadió `mimalloc = "=0.1.52"` como `#[global_allocator]` con `MI_DEFAULT_ARENA_EAGER_COMMIT=0` en `.cargo/config.toml`, `tools/musl-cc.sh` y `make static`/`dist` con Zig. Optimizaciones: `for` sin cierres con un único ámbito, iterador de rango sin recalcular `len()`, `BindPat`/`define_str` sin asignar, `RuntimeError` boxeado, helpers out-of-line, ruta rápida `i64` para `%` y `//`, pin solo de no inmediatos. Bench final musl beta.8 con CPython 3.13.18: startup 0,9 ms; hello 1,3 ms / 2,9 MiB; fib30 197,4 ms (1,92×); loop10m 868,7 (1,06×); fn_loop 957,4 (1,99×); for10m 504,8 (1,67×); mod10m 1050,7 (1,27×); heap_calls 279,0 (1,92×); 200k maps 42,9 MiB; 200k keys 34,4 MiB; bigmap400k 608,8 (2,53×); 200k closures 91,4 ms / 3,6 MiB (sin colector 18,9 s / 84,1 MiB); binario 6.615.256 bytes (6,31 MiB). `tools/bench.py` aplica gates reales a 3× CPython 3.13, RSS y tamaño ≤8 MiB; «All enforced budgets hold.» CI musl instala Zig 0.17.1 y Python 3.13.
+- D-01/D-02 (beta.8): documentación reescrita y verificada contra el código: `arquitectura.md` (crates/TLS/servidor/colector/2000 marcos/mimalloc/rendimiento), `rendimiento.md` completo con gates y cifras reales, `despliegue.md`, `instalacion.md`, `biblioteca.md`, `lenguaje.md`, `especificacion.md`, `estabilidad.md`, `README.md`, `docs/README.md`, `docs/cli.md`; versión `1.0.0-beta.8`; comentario de `src/tls.rs` corregido; CHANGELOG beta.8 añadido sin reescribir beta.7.

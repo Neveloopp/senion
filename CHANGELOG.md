@@ -2,6 +2,30 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.8] — 2026-12-16
+
+Octava beta pública. Corrige los puntos que el usuario reabrió tras beta.7: literales a medio construir en el colector, rendimiento del binario musl publicado, errores 413, `m.f?.(1)` y documentación desactualizada.
+
+### Corregido
+
+- **B-01 (literales):** los valores no inmediatos de la pila del llamante se fijan como raíces del colector mientras corre un cierre (y en `call_from_stack`/`CallNameBinaryConstArg`), de modo que `[make_adder(10), heavy()]`, `{a: make_adder(10), b: heavy()}`, `return [mk(), heavy()]` y listas anidadas ya no pierden el cierre con `undefined name`. Antes fallaba y con `SENION_NO_CYCLE_COLLECT=1` daba 11; ahora pasa también con el colector activo. Pruebas ampliadas en `tools/test_gc.py`.
+- **HTTP 413:** un cuerpo que supera `max_body` (por `Content-Length` o por `Transfer-Encoding: chunked`) responde `413 Payload Too Large`; antes se mezclaba con `503`. Pruebas con `Content-Length: 20971520` y chunked sobredimensionado en `tools/test_http.py`.
+- **L-06 (`m.f?.(1)`):** el destinatario de una llamada opcional se compila en modo de acceso seguro: campo o índice ausente devuelve `nil` y no evalúa los argumentos. Pruebas de campo/índice ausentes y argumentos no evaluados en `tests/core.test.sen`.
+- **Documentación (D-01, D-02):** se corrigieron afirmaciones falsas o desactualizadas sobre motor sin C, crates cero, TLS de servidor inexistente, multipart no soportado, límite de 700 marcos, versión beta.1/beta.7 y cifras de rendimiento; la documentación describe ahora la semántica real (`for` con ámbito propio, sin constantes, escapes desconocidos, 2000 marcos, colector cada 4096 unidades).
+
+### Rendimiento (F11 / P-03)
+
+- El binario musl estático publicado usa **`mimalloc`** como asignador global, compilado con `MI_DEFAULT_ARENA_EAGER_COMMIT=0`; antes el asignador de musl hacía ~2,6× más lento el código que reserva memoria respecto a glibc.
+- Bucle `for` de 10M dentro de una función: **504,8 ms** (antes 8,6 s); `while` con `i % 7`: **1050,7 ms** con ruta rápida `i64` para `%` y `//`; 500.000 llamadas con reserva: 279,0 ms; 400.000 claves en un mapa: 608,8 ms.
+- Un `for` sin cierres usa un único ámbito en lugar de crear un entorno por iteración; el iterador de rangos ya no recalcula `len()` en cada paso; `BindPat`/`define_str` evitan asignaciones; `RuntimeError` va boxeado para no copiar payloads grandes en cada operación; el pin de raíces solo pinea valores no inmediatos.
+- `tools/bench.py` aplica gates reales: tiempos **≤3× CPython 3.13** (no 4×), «hola mundo» ≤6 MiB RSS, 200k mapas ≤80 MiB, 200k claves ≤64 MiB, 200k cierres ≤32 MiB y binario ≤8 MiB con TLS. El binario musl mide **6,31 MiB**.
+- La CI compila el musl con Zig 0.17.1 y mide con Python 3.13; la release usa el mismo procedimiento.
+
+### Cambiado
+
+- Versión `1.0.0-beta.8` en `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, README y documentación. Requisitos de compilación documentados: compilador de C (por `mimalloc`) y `ZIG=... make static` para musl.
+- `tools/musl-cc.sh` y objetivos `Makefile static`/`dist` para compilar el binario musl con Zig; workflows `ci.yml` y `release.yml` actualizados.
+
 ## [1.0.0-beta.7] — 2026-12-15
 
 ### Añadido

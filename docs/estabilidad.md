@@ -5,7 +5,7 @@ Senion usa versiones `MAYOR.MENOR.PARCHE` y publica cada cambio relevante en el 
 ## Qué es superficie pública
 
 - La **sintaxis** del lenguaje documentada en [`lenguaje.md`](lenguaje.md).
-- Los **nombres de la biblioteca estándar** documentados en [`biblioteca.md`](biblioteca.md) (funciones globales y espacios `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `web`, `url`, `bin`, `crypto`, `fetch`, `ws`).
+- Los **nombres de la biblioteca estándar** documentados en [`biblioteca.md`](biblioteca.md) (funciones globales y espacios `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `regex`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `web`, `url`, `bin`, `crypto`, `fetch`, `ws`, `tasks`).
 - La interfaz de la **CLI** descrita en [`cli.md`](cli.md): comandos, banderas y variables de entorno documentadas.
 - El formato del **manifiesto** `senion.json`.
 

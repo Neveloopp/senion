@@ -641,7 +641,7 @@ Los plazos se expresan en milisegundos y `0` significa esperar indefinidamente. 
 
 | Función | Descripción |
 | --- | --- |
-| `web.serve(puerto, handler, opciones?)` | Servidor HTTP con keep-alive. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128), `max_body` (16 MB), `keep_alive` (`true`) y `tls: {cert, key}` para HTTPS. |
+| `web.serve(puerto, handler, opciones?)` | Servidor HTTP/1.1 con keep-alive y pipeline. Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128, responde `503` al superarlo), `max_body` (16 MB, responde `413` al superarlo), `keep_alive` (`true`) y `tls: {cert, key}` para HTTPS. |
 | `web.serve_static(puerto, raíz, opciones?)` | Sirve archivos estáticos con `index.html`. |
 | `web.static(raíz)` | Devuelve un handler de archivos estáticos con la raíz capturada; se puede llamar desde otro handler. |
 | `web.text(cuerpo, estado?, content_type?)` | Respuesta de texto. |
@@ -670,7 +670,7 @@ El handler recibe un mapa:
 }
 ```
 
-Cada archivo de `req.files` tiene la forma `{filename, content_type, size, data}`, donde `data` es `bytes`. El límite `max_body` también se aplica a los formularios multipart. Un multipart mal formado recibe `400` y no tumba el servidor.
+Cada archivo de `req.files` tiene la forma `{filename, content_type, size, data}`, donde `data` es `bytes`. El límite `max_body` también se aplica a los formularios multipart; un cuerpo que lo supera recibe `413 Payload Too Large`. Un multipart mal formado recibe `400` y no tumba el servidor.
 
 Puede devolver:
 
@@ -738,7 +738,7 @@ echo(url.parse_query("a=1&b=hola+mundo"))
 
 - Los enteros empiezan en 64 bits y promueven automáticamente a precisión arbitraria al desbordar; `json` los conserva exactos. Los literales admiten hasta 10.000 dígitos y una operación no puede superar 1.000.000 de bits (unos 301.000 dígitos); el exponente de `**` está limitado a 1.000.000.
 - Los floats son de 64 bits; `int()` rechaza NaN e infinito.
-- La profundidad máxima de llamadas es aproximadamente 700.
+- La profundidad máxima de llamadas es de 2000 marcos.
 - El servidor es HTTP/1.1 con keep-alive y TLS opcional; no soporta HTTP/2 ni WebSockets de servidor. Las respuestas se materializan antes de escribirse, sin streaming chunked.
 - `http.*` y `sen add` dependen de programas externos (`curl`, `git`); `fetch` y `ws` son nativos y no necesitan ninguno.
 - `fetch` no negocia compresión (`Accept-Encoding`); si el servidor comprime igualmente, el cuerpo llega tal cual.

@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.7. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.8. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -105,7 +105,7 @@ contador **= 2
 
 Operadores compuestos disponibles: `+=`, `-=`, `*=`, `/=`, `//=`, `%=`, `**=`.
 
-Las variables viven en el entorno de la función (o en el entorno global si están en el nivel superior). Los bloques `when`, `while` y `for` no crean un ámbito léxico adicional, pero cada iteración de un bucle recibe un entorno propio para que los cierres capturen el valor correcto.
+Las variables viven en el entorno de la función (o en el entorno global si están en el nivel superior). Los bloques `when` y `while` no crean un ámbito léxico adicional. Un bucle `for` sí tiene un ámbito propio (la variable de bucle no escapa al terminar): si el cuerpo crea cierres, cada iteración recibe un entorno nuevo para que captures el valor correcto; si no hay cierres, el bucle reutiliza un único ámbito para evitar asignaciones.
 
 La resolución de nombres ocurre al ejecutar, no al compilar: cada acceso guarda una caché con la profundidad y el índice del enlace encontrado y la valida contra el nombre. Si más adelante se crea un enlace local con ese nombre, el enlace local pasa a sombrear al externo desde ese punto. Una función puede leer y asignar variables de marcos externos; si la variable no existe, la lectura falla y la asignación con `=` también.
 
@@ -152,7 +152,7 @@ Detalles importantes:
 - `and` y `or` **siempre devuelven un booleano**, no el operando. Usa `??` si quieres conservar valores.
 - `??` sustituye `nil` y los campos o índices ausentes; no sustituye `false` ni `0`.
 - `?.` y `?.[]` devuelven `nil` si el objeto es `nil`, la clave no existe o el índice está fuera de rango. No ocultan errores de tipo: `1?.campo` sigue siendo un error.
-- `f?.(...)` solo llama si `f` no es `nil`; en caso contrario devuelve `nil` sin evaluar los argumentos.
+- `f?.(...)` solo llama si `f` no es `nil`; en caso contrario devuelve `nil` sin evaluar los argumentos. En una cadena como `m.f?.(1)`, la ausencia de `f` (campo o índice) también devuelve `nil` sin evaluar los argumentos.
 - `/` siempre produce `float`; `//` redondea hacia abajo y `%` sigue el signo del divisor: `-7 % 3 == 2`.
 - Los enteros no tienen un límite de 64 bits visible: al desbordar `i64`, las operaciones promueven automáticamente a precisión arbitraria. `//` y `%` también funcionan con esos valores.
 - Los operadores bit a bit (`|`, `^`, `&`, `<<`, `>>`, `~`) exigen enteros; el desplazamiento debe ser no negativo y como máximo 1.000.000. La precedencia es `|` < `^` < `&` < `<< >>` < `+ -` < `* / // %`, como en Python.
@@ -505,9 +505,9 @@ end
 echo(sumar_todo(10, 1, 2, 3)) # 16
 ```
 
-Las funciones son valores: se pueden pasar, devolver y guardar en listas o mapas. Los cierres capturan su entorno léxico. La profundidad de llamadas está limitada (alrededor de 700 marcos) para evitar desbordamientos de pila.
+Las funciones son valores: se pueden pasar, devolver y guardar en listas o mapas. Los cierres capturan su entorno léxico. La profundidad de llamadas está limitada a 2000 marcos para evitar desbordamientos de pila.
 
-El runtime libera el marco de una función cuando ninguno de sus cierres sigue siendo accesible. Un cierre que se guarda en su propio marco y además escapa (se devuelve o se guarda en una lista global) mantiene ese marco vivo mientras exista el cierre. Un colector de ciclos reclama los entornos retenidos por cierres mutuamente recursivos que escapan; los ciclos formados solo por listas o mapas aún pueden retener memoria. En servicios de larga duración, define las funciones auxiliares en el nivel superior o fuera del handler.
+Los marcos sin cierres capturados se liberan al terminar y se reciclan en un pool. Los entornos capturados por cierres se registran de forma débil y un colector de ciclos periódico (cada 4096 unidades de trabajo) reclama los que ya no son alcanzables desde las raíces, incluidos los cierres mutuamente recursivos que escapan y los literales a medio construir. El colector se pausa mientras corre una función nativa. Los ciclos formados solo por listas o mapas aún pueden retener memoria. En servicios de larga duración, define las funciones auxiliares en el nivel superior o fuera del handler.
 
 ## Pipelines
 

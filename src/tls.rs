@@ -1,8 +1,8 @@
 //! Shared rustls client configuration.
 //!
-//! The binary uses the pure-Rust RustCrypto provider so no C toolchain is
-//! needed at build time. The root store comes from `webpki-roots`, and the
-//! configuration is built once and reused by every TLS connection.
+//! The binary uses the pure-Rust RustCrypto provider for TLS, so it does not
+//! compile `ring` or OpenSSL. The root store comes from `webpki-roots`, and
+//! the configuration is built once and reused by every TLS connection.
 
 use std::io::{Read, Write};
 use std::sync::{Arc, OnceLock};

@@ -12,7 +12,7 @@ irm https://github.com/Neveloopp/senion/releases/latest/download/install.ps1 | i
 ```
 
 <p align="center">
-  <img alt="versión" src="https://img.shields.io/badge/senion-1.0.0--beta.1-22D3EE">
+  <img alt="versión" src="https://img.shields.io/badge/senion-1.0.0--beta.8-22D3EE">
   <img alt="licencia" src="https://img.shields.io/badge/licencia-MIT-A3E635">
   <img alt="runtime" src="https://img.shields.io/badge/runtime-sin%20dependencias-0B1220">
   <img alt="artefactos" src="https://img.shields.io/badge/artefactos-sin%20cach%C3%A9-22D3EE">
@@ -65,7 +65,7 @@ El instalador descarga el binario de la release que corresponde a tu plataforma,
 ### Desde el zip de distribución
 
 ```bash
-unzip senion-1.0.0-beta.7.zip
+unzip senion-1.0.0-beta.8.zip
 cd senion
 ./install.sh
 sen doctor
@@ -82,11 +82,11 @@ cargo build --release
 ./target/release/sen doctor
 ```
 
-Requisitos para compilar: Rust estable y un enlazador del sistema. Las dependencias de Rust quedan encapsuladas en el binario. Para un binario Linux estático:
+Requisitos para compilar: Rust estable, un compilador de C (para el asignador `mimalloc`) y el enlazador del sistema. Las dependencias quedan encapsuladas en el binario. Para un binario Linux estático (musl), usa Zig como compilador cruzado de C mediante el wrapper del repositorio:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
-RUSTFLAGS='-C linker=rust-lld' cargo build --release --target x86_64-unknown-linux-musl
+ZIG=/ruta/a/zig make static
 ```
 
 Más detalles en [`docs/instalacion.md`](docs/instalacion.md).
@@ -224,7 +224,7 @@ El servidor HTTP acepta conexiones, lee y escribe en hilos de trabajo, pero ejec
 
 ## Estado del proyecto
 
-Senion **1.0.0-beta.7** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). Los objetivos de arranque y memoria se cumplen en Linux x86_64; el de velocidad se cumple **a nivel de script completo** (tiempo total de extremo a extremo), no en microbenchmarks ni en todos los casos. Los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
+Senion **1.0.0-beta.8** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS), `ws` (WebSocket), `regex` y `tasks` (VMs aisladas con canales). Los objetivos de arranque, memoria y velocidad se aplican como presupuestos en [`tools/bench.py`](tools/bench.py) sobre el binario musl publicado: tiempos ≤3× CPython 3.13, «hola mundo» ≤6 MiB de RSS y binario ≤8 MiB con TLS. Los números están en [`docs/rendimiento.md`](docs/rendimiento.md) y [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
 
 - código fuente `.sen` en texto; sin `.senc`, cachés ni formatos binarios propios;
 - compilación a bytecode en memoria y ejecución directa con `sen run` o `sen archivo.sen`;
@@ -237,7 +237,7 @@ El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el nú
 
 ## English
 
-**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.7`, not a stable release.
+**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.8`, not a stable release.
 
 ```bash
 git clone https://github.com/Neveloopp/senion.git

@@ -1,11 +1,11 @@
 # Arquitectura interna
 
-Senion es un intérprete de bytecode escrito en Rust. Casi todo se apoya en la biblioteca estándar; solo el TLS y la criptografía usan crates, y todos son de Rust puro (sin C, sin OpenSSL y sin un runtime asíncrono). Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
+Senion es un intérprete de bytecode escrito en Rust. La mayor parte se apoya en la biblioteca estándar; para TLS, criptografía, HTTP/WebSocket, JSON de fechas, regex, enteros grandes y el asignador global usa crates acotados. TLS y criptografía son de Rust puro (`rustls` con `rustls-rustcrypto`, sin OpenSSL ni runtime asíncrono), mientras que `mimalloc` es el asignador global escrito en C y se compila con `cc-rs`. Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
 
 ## Objetivos
 
 - **Un solo binario.** Lexer, parser, compilador, bytecode, VM, biblioteca estándar y CLI viven en `sen`.
-- **Cero crates.** Solo `std`. No hay `serde`, `tokio`, `clap` ni un runtime asíncrono.
+- **Dependencias acotadas.** Se usan crates pequeños y versionados para TLS, criptografía, WebSocket, fecha/hora, regex, BigInt y `mimalloc`; no hay `serde`, `tokio`, `clap` ni un runtime asíncrono. Compilar requiere Rust estable, un compilador de C (por `mimalloc`) y el enlazador del sistema; para musl el `Makefile` y la CI usan Zig como compilador cruzado mediante `tools/musl-cc.sh`.
 - **Arranque rápido.** No hay fase de enlace, caché en disco ni servidor de lenguaje.
 - **Diagnósticos útiles.** Cada instrucción conserva archivo y línea; los errores muestran una traza.
 - **Portabilidad.** El bytecode es una estructura en memoria; el único artefacto portable es el código `.sen`.
@@ -44,14 +44,14 @@ El bytecode se produce y se ejecuta en memoria. `sen run` y `sen archivo.sen` no
 | `src/value.rs` | Valores, mapas ordenados, rangos, funciones y formateo. |
 | `src/diag.rs` | Posiciones, mapa de fuentes, diagnósticos y trazas. |
 | `src/json.rs` | Parser y serializador JSON propio. |
-| `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP con `std::net`, URLs. |
+| `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP/1.1 con `std::net` y TLS opcional, URLs. |
 | `src/fetch.rs` | Cliente HTTP/1.1 nativo con TLS, redirecciones y cuerpos binarios. |
 | `src/ws.rs` | Cliente WebSocket nativo sobre `tungstenite` y el mismo TLS que `fetch`. |
 | `src/tasks.rs` | Tareas con VMs aisladas en hilos y canales acotados con copia de datos. |
-| `src/tls.rs` | Configuración `rustls` compartida y arranque del proveedor RustCrypto. |
+| `src/tls.rs` | Configuración `rustls` compartida (cliente y servidor) y proveedor RustCrypto. |
 | `src/pkg.rs` | Manifiesto `senion.json` y gestor de paquetes de GitHub. |
-| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM: `bin.rs` (bytes), `crypto.rs` (hashes), etc. |
-| `src/main.rs` | CLI, REPL, `doctor`, ejecutor de pruebas y resolución de proyectos. |
+| `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM: `bin.rs` (bytes), `crypto.rs` (hashes), `patterns.rs` (`regex`), etc. |
+| `src/main.rs` | CLI, REPL, `doctor`, ejecutor de pruebas, resolución de proyectos y asignador global `mimalloc`. |
 
 ## Lexer
 
@@ -109,7 +109,7 @@ El compilador recorre el AST y emite instrucciones para una máquina de pila. Ca
 
 Decisiones destacadas:
 
-- **Ámbitos.** El compilador valida nombres y emite `Get`/`Define`/`Set` con el nombre; la resolución final ocurre en runtime sobre la cadena de entornos. Los bloques de `when` y los bucles no crean ámbitos léxicos, pero cada iteración de `for` abre un entorno para capturar el valor correcto en cierres, y solo se registra en el colector si un cierre lo captura.
+- **Ámbitos.** El compilador valida nombres y emite `Get`/`Define`/`Set` con el nombre; la resolución final ocurre en runtime sobre la cadena de entornos. Los bloques `when` y `while` no crean ámbitos léxicos. Un `for` abre un ámbito propio alrededor del bucle (la variable no escapa); si el cuerpo crea cierres, emite `EnterScope`/`ExitScope` en cada iteración para que cada clausura capture su valor, y si no los crea reutiliza un único entorno para evitar asignaciones. Los ámbitos solo se registran en el colector cuando un cierre los captura.
 - **Cortocircuito.** `and`, `or` y `??` se compilan con saltos; `and`/`or` normalizan el resultado a booleano, `??` solo sustituye `nil`.
 - **Pipelines.** `x |> f(a)` se compila como `f(x, a)`. Si la derecha no es una llamada, se compila como una llamada con `x` como único argumento.
 - **Patrones.** `match` usa `TryPat`/`BindPat` para probar y enlazar sin construir estructuras temporales.
@@ -151,35 +151,37 @@ La VM es una máquina de pila de un solo hilo.
 - **Entornos.** `Env` es un mapa de nombres a valores con un puntero al entorno padre. Las funciones y cierres capturan el entorno léxico.
 - **Cachés.** Cada instrucción que usa un nombre guarda una caché `(profundidad, índice)` y valida la clave antes de reutilizarla. La caché local se comprueba en el sitio; si apunta a un entorno externo, primero se busca un enlace local para preservar el sombreado dinámico.
 - **Valores.** `Value` incluye `Nil`, `Bool`, `Int`, `Float`, `Text`, `Bytes`, `List`, `Map`, `Range`, `Closure`, `Native` e `Iter` (iterador). Mide 24 bytes: `RangeValue` y `NativeFn` se guardan tras un `Rc` para no engordar cada valor de la pila; texto y bytes usan `Rc<str>` y `Rc<[u8]>`. `shape` se compila como una función constructora que devuelve un mapa, no como un tipo nuevo. Listas y mapas usan `Rc<RefCell<...>>`, por lo que son referencias mutables compartidas.
-- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Al cerrar un marco o una iteración, la VM comprueba si algún cierre que captura ese entorno sigue accesible desde las raíces (entornos activos, entorno global y valor de retorno). Si no, limpia el entorno y rompe el ciclo `entorno → cierre → entorno`; así `f := x -> x` dentro de una función no retiene el marco. Además, un colector de ciclos mantiene un registro débil de entornos y, tras suficiente trabajo, marca los alcanzables desde las raíces y limpia los demás. Eso reclama los cierres mutuamente recursivos que escapan. Los marcos sin literales de cierre no entran en la tabla de marcos activos y se reciclan en un pool. Los ciclos formados únicamente por listas o mapas (por ejemplo, un mapa que se contiene a sí mismo) aún pueden retener memoria.
-- **Llamadas.** `call_value` comprueba la aridad, crea el entorno, enlaza parámetros, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de unos 700 marcos para evitar desbordar la pila nativa.
+- **Memoria.** No hay recolector de basura con trazado: se usa conteo de referencias. Los marcos sin cierres capturados se limpian al terminar y se reciclan en un pool (hasta 1024). Los entornos que capturan cierres se registran de forma débil; cada 4096 unidades de trabajo (y nunca dentro de una función nativa, `native_depth > 0`), el colector de ciclos marca los alcanzables desde el entorno global, todos los marcos activos, los argumentos y la pila del llamante que estén fijados como raíces (los valores no inmediatos en la pila de operandos, para no perder literales a medio construir) y el valor de retorno, y rompe los ciclos de los entornos no alcanzables. Así se reclaman los cierres mutuamente recursivos que escapan y los literales que contienen cierres. Los ciclos formados únicamente por listas o mapas (por ejemplo, un mapa que se contiene a sí mismo) aún pueden retener memoria.
+- **Llamadas.** `call_value` comprueba la aridad, crea o reutiliza el entorno, enlaza parámetros en un solo préstamo, aplica valores por defecto y ejecuta el proto. La profundidad máxima es de 2000 marcos para evitar desbordar la pila nativa.
 - **Iteradores.** `IterState` abstrae listas, texto, mapas y rangos; `for` usa `IterInit`/`IterNext`.
-- **Errores.** `RuntimeError` guarda mensaje y traza. La VM la enriquece con cada marco y la CLI la renderiza con `SourceMap`.
+- **Errores.** `RuntimeError` guarda mensaje, posición y traza; el contenido va detrás de un `Box` para que `Result<Value, RuntimeError>` no copie un payload grande en cada operación. La VM la enriquece con cada marco y la CLI la renderiza con `SourceMap`.
 - **Pruebas.** En modo `test`, `test(nombre, fn)` captura el error, imprime `ok`/`FAIL` y continúa; en modo normal propaga el error.
 - **Aleatoriedad y tiempo.** La VM mantiene el estado del generador pseudoaleatorio y expone relojes del sistema a través de la biblioteca estándar.
 
 ### Valores y semántica
 
 - Los enteros son `i64` y promueven a `BigInt` (`num-bigint`) solo cuando el resultado no cabe; los programas normales no pagan asignaciones extra. Los floats son `f64`.
-- Los mapas usan un `Vec` de pares ordenado por clave con búsqueda binaria. Mantiene el orden lexicográfico determinista y reduce mucho el coste por mapa pequeño frente a un árbol B.
+- Los mapas pequeños usan un `Vec` de pares ordenado por clave con búsqueda binaria; a partir de 16 claves pasan a `BTreeMap`. Así mantienen el orden lexicográfico determinista, reducen el coste de los mapas pequeños y evitan inserciones cuadráticas en mapas grandes.
 - Los rangos son perezosos y se materializan al iterarlos o indexarlos.
 - La igualdad entre `int` y `float` es numérica; la igualdad de listas y mapas es estructural.
 - La verdad solo es falsa para `false` y `nil`.
 
 ## Biblioteca estándar
 
-`src/builtins/mod.rs` instala nueve grupos en la raíz de la VM y después `net::install` añade HTTP, web y URLs:
+`src/builtins/mod.rs` instala los grupos base en la raíz de la VM (incluidos `fetch`, `ws` y `tasks`) y después `net::install` añade `http`, `web` y `url`:
 
 | Módulo | Contenido |
 | --- | --- |
-| `core.rs` | `echo`, `print`, conversiones, `bytes`, `len`, `range`, `attempt`, `assert`, `test`, entrada/salida, reloj básico. |
-| `bin.rs` | Hexadecimal y conversiones entre bytes y texto UTF-8. |
-| `crypto.rs` | SHA-1/256/512, HMAC, base64, aleatoriedad y comparación en tiempo constante. |
-| `collections.rs` | Listas, mapas, transformación, orden, agregación y mutación. |
-| `text.rs` | Texto, Unicode, recorte, relleno, HTML. |
-| `data.rs` | JSON, CSV y utilidades de mapas. |
-| `system.rs` | Matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y SO. |
-| `net.rs` | Cliente HTTP vía `curl`, servidor web y URLs. |
+| `builtins/core.rs` | `echo`, `print`, conversiones, `bytes`, `len`, `range`, `attempt`, `assert`, `test`, entrada/salida, reloj básico. |
+| `builtins/bin.rs` | Hexadecimal y conversiones entre bytes y texto UTF-8. |
+| `builtins/crypto.rs` | SHA-1/256/512, HMAC, base64, aleatoriedad y comparación en tiempo constante. |
+| `builtins/collections.rs` | Listas, mapas, transformación, orden, agregación y mutación (`lists`, `dicts`). |
+| `builtins/text.rs` | Texto, Unicode, recorte, relleno, HTML. |
+| `builtins/patterns.rs` | Expresiones regulares (`regex`). |
+| `builtins/data.rs` | JSON, CSV y utilidades de mapas (`json`, `csv`, `maps`). |
+| `builtins/system.rs` | Matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y SO. |
+| `fetch.rs`, `ws.rs`, `tasks.rs` | Cliente HTTP nativo, cliente WebSocket y tareas/canales aislados. |
+| `net.rs` | Cliente HTTP vía `curl`, servidor web con TLS opcional y URLs (`http`, `web`, `url`). |
 
 Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity` y devuelve `VResult<Value>`. Los nombres se registran como globales y, cuando tiene sentido, también dentro de un espacio de nombres (`text.*`, `lists.*`, etc.).
 
@@ -197,24 +199,25 @@ Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requie
 
 ### HTTP y WebSocket nativos
 
-`fetch.*` y `ws.*` no lanzan procesos. `fetch` abre un `TcpStream`, escribe una petición HTTP/1.1 y lee la respuesta (con `Content-Length` o `chunked`), siguiendo hasta cinco redirecciones. Para `https` y `wss` envuelve el socket con `rustls::StreamOwned`. La configuración TLS se construye una vez en `tls.rs`: raíces de `webpki-roots` y el proveedor puro `rustls-rustcrypto`, de modo que no hace falta un compilador de C ni `ring`. `ws` reutiliza esa configuración y guarda cada `WebSocket` en un registro por hilo; la API expone un identificador entero y `tungstenite` se encarga del framing. Como las funciones nativas son síncronas, ambas bloquean la VM mientras dura la operación.
+`fetch.*` y `ws.*` no lanzan procesos. `fetch` abre un `TcpStream`, escribe una petición HTTP/1.1 y lee la respuesta (con `Content-Length` o `chunked`), siguiendo hasta cinco redirecciones. Para `https` y `wss` envuelve el socket con `rustls::StreamOwned`. La configuración TLS se construye una vez en `tls.rs`: raíces de `webpki-roots` y el proveedor puro `rustls-rustcrypto`, sin `ring` ni OpenSSL. `ws` reutiliza esa configuración y guarda cada `WebSocket` en un registro por hilo; la API expone un identificador entero y `tungstenite` se encarga del framing. Como las funciones nativas son síncronas, ambas bloquean la VM mientras dura la operación.
 
-Las únicas dependencias son de Rust puro: `rustls` + `rustls-rustcrypto` + `webpki-roots` (TLS), `tungstenite` (WebSocket), `sha1`/`sha2`/`hmac`/`base64`/`getrandom` (criptografía) y `url` (análisis de URLs). No hay `ring`, `aws-lc-rs`, OpenSSL ni Tokio, así que el binario no necesita un compilador de C ni un runtime asíncrono.
+Las dependencias de TLS, WebSocket y criptografía son de Rust puro: `rustls` + `rustls-rustcrypto` + `webpki-roots` (TLS), `tungstenite` (WebSocket), `sha1`/`sha2`/`hmac`/`base64`/`getrandom` (criptografía) y `url` (análisis de URLs). No hay `ring`, `aws-lc-rs`, OpenSSL ni Tokio. El asignador global sí es C (`mimalloc`), por lo que compilar el binario requiere un compilador de C, pero no un runtime asíncrono ni OpenSSL.
 
 ### Servidor web
 
-`web.serve` usa `std::net::TcpListener`. El aceptador y los lectores de peticiones corren en hilos de trabajo; el handler se ejecuta en el hilo de la VM, de uno en uno:
+`web.serve` usa `std::net::TcpListener`. El aceptador, los lectores y los escritores de cada conexión corren en hilos de trabajo; el handler se ejecuta en el hilo de la VM, de uno en uno:
 
-1. el aceptador recibe conexiones y aplica `max_connections`;
-2. un hilo lee la petición (método, ruta, query, cabeceras, cuerpo) con `read_timeout`;
-3. la petición se envía por un canal al hilo de la VM;
-4. se construye el mapa `req` y se llama al handler;
-5. se normaliza la respuesta (`texto`, `bytes`, `nil`, mapa estructurado o mapa JSON);
-6. se escribe la respuesta y se cierra.
+1. el aceptador recibe conexiones y aplica `max_connections` (responde `503` al excederlo);
+2. si hay TLS configurado, la conexión se envuelve con `rustls::ServerConnection`;
+3. un hilo lee la petición (método, ruta, query, cabeceras, cuerpo, `multipart/form-data`) con `read_timeout`;
+4. la petición se envía por un canal al hilo de la VM;
+5. se construye el mapa `req` y se llama al handler;
+6. se normaliza la respuesta (`texto`, `bytes`, `nil`, mapa estructurado o mapa JSON);
+7. el hilo de la conexión escribe la respuesta (solo cruzan bytes) y mantiene la conexión abierta si es HTTP/1.1 con keep-alive; también atiende peticiones en pipeline.
 
-Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128) y `max_body` (16 MB). Las peticiones que superan el límite reciben `503`; los errores de lectura reciben `400`.
+Opciones: `host` (`0.0.0.0`), `log` (`true`), `read_timeout` (5 s), `max_connections` (128), `max_body` (16 MB), `keep_alive` (`true`) y `tls: {cert, key}` para HTTPS. Un cuerpo mayor que `max_body` recibe `413 Payload Too Large`; los errores de formato o lectura reciben `400`.
 
-El handler sigue siendo secuencial: una conexión inactiva ya no bloquea al servidor, pero dos handlers no se ejecutan a la vez. Cada petición y cada escritura están aisladas con `catch_unwind`, de modo que un pánico responde `500` y no tumba el proceso. El cuerpo se conserva como bytes y se parsea `multipart/form-data` en el lector usando solo `String`/`Vec<u8>`; los mapas con `Rc` se construyen después en el hilo de la VM. No hay TLS, HTTP/2 ni WebSockets; para producción se usa un proxy inverso.
+El handler sigue siendo secuencial por VM: una conexión inactiva o lenta no bloquea al servidor, pero dos handlers de la misma VM no se ejecutan a la vez. Cada petición y cada escritura están aisladas con `catch_unwind`, de modo que un pánico responde `500` y no tumba el proceso. El cuerpo se conserva como bytes y se parsea `multipart/form-data` en el lector usando solo `String`/`Vec<u8>`; los mapas con `Rc` se construyen después en el hilo de la VM. No hay HTTP/2 ni WebSockets de servidor; para producción se recomienda un proxy inverso delante si se necesita HTTP/2, terminación TLS gestionada o límites de red.
 
 Los parsers aplican límites para que una entrada hostil no agote la pila: 64 niveles de anidación de expresiones, 256 en JSON y una pila de 64 MB para el hilo principal.
 
@@ -242,24 +245,34 @@ La columna es aproximada: se calcula la indentación de la línea. No hay interv
 
 ## Rendimiento y recursos
 
-Medición del 2026-12-13 en Linux x86_64 (musl, `release`), con el binario de ~3,6 MB (incluye TLS):
+Medición del 2026-12-16 en Linux x86_64 (musl estático, `release`, `mimalloc`), con el binario publicado `1.0.0-beta.8` de 6.615.256 bytes (6,31 MiB, TLS incluido) y CPython 3.13.18:
 
-| Prueba | Senion | CPython 3.13.18 | Objetivo |
+| Prueba | Senion | CPython 3.13.18 | Presupuesto aplicado |
 | --- | ---: | ---: | --- |
-| `echo("hola")` | 1,3 ms de mediana; 1,9 MB RSS | — | ≤10 ms; ≤6 MB |
-| `sen --version` | 1,1 ms | — | — |
-| `fib(30)` | 265,0 ms de mediana | 124,9 ms | ≤3× |
-| Bucle `while` de 10M | 980,4 ms de mediana | 903,1 ms | ≤3× |
-| 200.000 mapas de una clave | 44,2 MB RSS | — | ≤80 MB |
+| `sen --version` | 0,9 ms | — | ≤10 ms |
+| `echo("hola")` | 1,3 ms; 2,9 MiB RSS | — | ≤6 MiB RSS |
+| `fib(30)` | 197,4 ms de mediana | 102,6 ms | ≤3× |
+| Bucle `while` de 10M | 868,7 ms de mediana | 817,8 ms | ≤3× |
+| Bucle `while` de 10M en función | 957,4 ms de mediana | 480,8 ms | ≤3× |
+| `for` de 10M en función | 504,8 ms de mediana | 302,2 ms | ≤3× |
+| `while` de 10M con `i % 7` | 1050,7 ms de mediana | 826,6 ms | ≤3× |
+| 500.000 llamadas con reserva | 279,0 ms de mediana | 145,2 ms | ≤3× |
+| 400.000 claves en un mapa | 608,8 ms de mediana | 240,5 ms | ≤3× |
+| 200.000 mapas de una clave | 124,0 ms; 42,9 MiB RSS | — | ≤80 MiB RSS |
+| 200.000 claves en un solo mapa | 313,1 ms; 34,4 MiB RSS | — | ≤64 MiB RSS |
+| 200.000 cierres transitorios | 91,4 ms; 3,6 MiB RSS | — | ≤32 MiB RSS |
+| Binario `sen` | 6,31 MiB | — | ≤8 MiB con TLS |
+
+Todos los presupuestos son gates de `tools/bench.py`: la CI instala Python 3.13 y hace fallar el job si se supera cualquiera. La tabla completa y cómo repetirla están en [`rendimiento.md`](rendimiento.md).
 
 - El bytecode se compila en cada arranque; no hay JIT ni caché en disco.
 - La velocidad se mide sobre scripts completos, con el arranque incluido; no es una garantía por operación.
-- `Value` mide 24 bytes; listas y mapas se comparten por `Rc`.
-- El colector de entornos se activa cada 4096 unidades de trabajo, no en cada instrucción.
-- Los marcos sin literales de cierre se reciclan y los ámbitos solo se registran cuando un cierre los captura.
-- Los ciclos de datos sin entornos siguen dependiendo del conteo de referencias.
-- `SENION_MEMORY_REPORT=1` imprime el pico de RSS (`VmHWM`) al terminar.
-- El servidor lee peticiones en paralelo, pero ejecuta los handlers de uno en uno; para cargas altas, escala horizontalmente con varias instancias detrás de un proxy.
+- `Value` mide 24 bytes; listas y mapas se comparten por `Rc`; los mapas pequeños usan un `Vec` ordenado y cambian a `BTreeMap` a partir de 16 claves.
+- El asignador global es `mimalloc` compilado con `MI_DEFAULT_ARENA_EAGER_COMMIT=0`; en musl evita que los programas que reservan memoria se alejen del rendimiento de glibc y mantiene el RSS inicial en ~3 MiB.
+- El colector de entornos se activa cada 4096 unidades de trabajo, no en cada instrucción, y se pausa mientras corre una función nativa. Los marcos sin cierres se reciclan y los ámbitos solo se registran cuando un cierre los captura.
+- Los valores de pila del llamante que contienen literales a medio construir se fijan como raíces mientras el colector puede correr; `SENION_MEMORY_REPORT=1` imprime el pico de RSS (`VmHWM`) al terminar.
+- El servidor lee y escribe conexiones en hilos de trabajo, pero ejecuta los handlers de uno en uno; para cargas altas se usan varias VMs con `tasks.*` o varias instancias detrás de un proxy.
+- Los ciclos formados únicamente por listas o mapas siguen dependiendo del conteo de referencias.
 
 ## Concurrencia
 

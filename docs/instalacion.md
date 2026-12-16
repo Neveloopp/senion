@@ -48,7 +48,7 @@ En Windows instala en `%LOCALAPPDATA%\Programs\senion` y modifica el `PATH` del 
 | `SENION_FORCE_BUILD=1` | Compila con Cargo desde el árbol actual. |
 
 ```bash
-SENION_VERSION=1.0.0-beta.7 sh install.sh
+SENION_VERSION=1.0.0-beta.8 sh install.sh
 SENION_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 
@@ -92,6 +92,8 @@ cargo build --release
 ./target/release/sen version
 ```
 
+Requisitos para compilar: Rust estable, un compilador de C (la dependencia `mimalloc` se compila con `cc-rs`) y el enlazador del sistema. Las demás dependencias quedan encapsuladas en el binario. El archivo `.cargo/config.toml` define `-DMI_DEFAULT_ARENA_EAGER_COMMIT=0` para que `mimalloc` confirme memoria bajo demanda en Linux y el arranque respete el presupuesto de RSS.
+
 Instalación local:
 
 ```bash
@@ -100,12 +102,14 @@ cargo install --path .
 SENION_BIN=./target/release/sen sh install.sh
 ```
 
-Compilación estática para Linux:
+Compilación estática para Linux (musl) con Zig como compilador cruzado de C:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
-RUSTFLAGS='-C linker=rust-lld' cargo build --release --target x86_64-unknown-linux-musl
+ZIG=/ruta/a/zig make static
 ```
+
+El objetivo `make static` usa `tools/musl-cc.sh` (que invoca `zig cc -target x86_64-linux-musl`), `RUSTFLAGS='-C linker=rust-lld'` y `CC_x86_64_unknown_linux_musl`. También puedes invocarlo a mano con esas mismas variables de entorno o apuntar `CC_x86_64_unknown_linux_musl` a un compilador de C que genere código musl.
 
 ## Verificación
 

@@ -8,7 +8,7 @@ Senion está pensado para servicios pequeños: un webhook de WhatsApp, un bot de
 - Para WebSocket + HTTP simultáneos, usa `tasks.spawn` y un canal: cada tarea tiene una VM aislada y los mensajes son copias de datos, sin memoria compartida.
 - Los bots por polling ejecutan un bucle infinito con `while true` y `sleep`.
 - Como cliente, `fetch.*` y `ws.*` son nativos e incluyen TLS (`https`/`wss`) sin `curl`. El servidor es HTTP/1.1 con keep-alive y TLS opcional (`tls: {cert, key}`), sin HTTP/2; admite cuerpos binarios y `multipart/form-data`.
-- Para producción, coloca el servidor detrás de un proxy inverso que gestione TLS y límites.
+- Para producción, puedes colocar el servidor detrás de un proxy inverso que añada HTTP/2, TLS gestionado o límites de red si los necesitas.
 - El binario `sen` no necesita runtime; los binarios publicados son estáticos donde la plataforma lo permite.
 
 ## Estructura recomendada
@@ -211,7 +211,7 @@ El ejemplo usa la API REST con un token de bot y polling. Para producción, cons
 
 ## Cierres en servicios de larga duración
 
-Cada petición crea un marco nuevo para el handler. El runtime libera ese marco cuando sus cierres dejan de ser accesibles, incluido el caso habitual de una función auxiliar guardada en el propio marco (`f := x -> ...`). Aun así, un cierre que escapa del marco y se guarda en una estructura global mantiene vivo el marco mientras exista; los ciclos entre cierres mutuamente recursivos que escapan pueden retener memoria.
+Cada petición crea un marco nuevo para el handler. Los marcos sin cierres capturados se liberan al terminar y se reciclan en un pool; los entornos capturados por cierres se registran de forma débil y un colector de ciclos periódico (cada 4096 unidades de trabajo) reclama los que ya no son accesibles, incluidos los cierres mutuamente recursivos que escapan. El colector se pausa mientras corre una función nativa. Los ciclos formados solo por listas o mapas aún pueden retener memoria.
 
 Para servidores y bots que corren durante días:
 
@@ -250,11 +250,11 @@ EXPOSE 8080
 CMD ["sen", "run", "main.sen"]
 ```
 
-El binario musl también funciona en `scratch` o `alpine`, pero necesitas `curl` y certificados para HTTPS:
+`cargo build` necesita un compilador de C para `mimalloc`; la imagen `rust:1` ya lo incluye. El binario musl también funciona en `alpine`: usa `build-base` en la etapa de compilación y añade `curl` y `ca-certificates` solo si el programa usa `http.*` (`fetch` y `ws` traen sus propias raíces TLS):
 
 ```dockerfile
 FROM rust:1-alpine AS build
-RUN apk add --no-cache musl-dev
+RUN apk add --no-cache build-base
 WORKDIR /src
 COPY . .
 RUN cargo build --release
@@ -299,14 +299,14 @@ También puedes ejecutar `sen upgrade` para que el instalador actualice el binar
 
 | Recurso | Límite práctico |
 | --- | --- |
-| Conexiones simultáneas | 128 por defecto (`max_connections`). |
-| Handlers simultáneos | 1 por proceso (secuencial). |
-| Tamaño de cuerpo | 16 MB por defecto (`max_body`). |
+| Conexiones simultáneas | 128 por defecto (`max_connections`; `503` al superarlo). |
+| Handlers simultáneos | 1 por VM (secuencial); varias VMs aisladas con `tasks.spawn`. |
+| Tamaño de cuerpo | 16 MB por defecto (`max_body`; `413` al superarlo). |
 | Espera de cabeceras | 5 s por defecto (`read_timeout`). |
-| TLS | Delegado al proxy. |
-| WebSockets | No soportado. |
-| Multipart | No soportado; parsea el cuerpo manualmente si es necesario. |
-| Profundidad de llamadas | ~700 marcos. |
+| TLS | Opcional con `tls: {cert, key}`; también puede delegarse al proxy. |
+| WebSockets | Cliente con `ws.*`; servidor WebSocket no soportado. |
+| Multipart | Soportado en `req.form` y `req.files`, con el límite `max_body`. |
+| Profundidad de llamadas | 2000 marcos. |
 | Timeout HTTP cliente | 30 s por defecto; configurable con `{timeout: n}`. |
 
 Para más carga, ejecuta varias instancias en puertos distintos detrás de un balanceador. Como el estado vive en memoria, no compartas sesiones entre instancias sin un almacén externo.

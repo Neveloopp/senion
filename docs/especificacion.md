@@ -63,7 +63,7 @@ lambda       = "fn" "(" [ params ] ")" [ "->" expr | newline block "end" ] ;
 when_expr    = "when" expr "then" expr [ "otherwise" expr ] "end" ;
 ```
 
-Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples (no interpolan).
+Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples (no interpolan). Los escapes desconocidos se conservan literalmente (por ejemplo `"\q"` es `\q`), como decisión de diseño para no romper rutas de Windows.
 
 ## Tipos y valores
 
@@ -81,10 +81,10 @@ Los literales de texto usan comillas dobles (interpolan con `{expr}`) o simples 
 ## Ámbito
 
 - Un `fn` crea un nuevo ámbito; los cierres capturan las variables de los ámbitos que envuelven.
-- Un `for` crea un ámbito **por iteración**: capturar la variable de bucle da un valor distinto por iteración.
+- Un `for` tiene un ámbito propio (la variable de bucle no escapa). Si el cuerpo crea cierres, cada iteración recibe un entorno nuevo y capturar la variable de bucle da un valor distinto por iteración; si no hay cierres, el bucle usa un único ámbito.
 - Un `while` no crea un ámbito por iteración; una variable definida fuera y modificada dentro es compartida.
 - `use "ruta"` es inclusión textual: el código importado comparte el espacio global. `use "ruta" as alias` evalúa el módulo en un ámbito aislado y devuelve un mapa con sus exportaciones (`export`, o los nombres públicos de primer nivel si no hay ninguna). `use nombre as alias` con un espacio integrado equivale a `alias := nombre`.
-- Definir un nombre ya existente en el mismo ámbito lo reemplaza.
+- Definir un nombre ya existente en el mismo ámbito lo reemplaza. No hay constantes ni declaraciones inmutables: `:=` define o reemplaza siempre.
 
 ## Errores
 

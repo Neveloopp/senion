@@ -40,7 +40,13 @@ sen test
 - `python3 tools/test_http.py ./target/release/sen` ejecuta además una regresión local de HTTP binario, descarga y multipart.
 - `python3 tools/test_fetch.py ./target/release/sen` comprueba credenciales entre orígenes, rechazo de CR/LF y proxy (forma absoluta y `CONNECT`).
 - `python3 tools/test_ws.py ./target/release/sen` levanta un servidor WebSocket de eco y prueba texto, binario, ping y cierre.
+- `python3 tools/test_gc.py ./target/release/sen` estresa el colector de ciclos con cierres vivos y literales a medio construir.
+- `python3 tools/test_tasks.py ./target/release/sen` prueba WebSocket y `web.serve` simultáneos en VMs aisladas con canales.
 - `python3 tools/test_install.py ./target/release/sen` sirve un `tar.gz` local, ejecuta `install.sh` con `SENION_BASE_URL` y comprueba la verificación SHA-256, la instalación y `sen uninstall`.
+- `python3 tools/test_upgrade.py ./target/release/sen` (con `SENION_TEST_SIGNING_KEY`) valida `sen upgrade` contra una release local firmada: firma Ed25519, hash del instalador y rechazo de firma o script manipulados.
+- `python3 tools/check_docs.py . ./target/release/sen` compila todos los bloques ```` ```senion ```` de la documentación.
+- `python3 tools/fuzz_smoke.py ./target/release/sen` ejecuta 300 entradas pseudoaleatorias por `sen check` sin pánico ni caída.
+- `python3 tools/bench.py ./target/release/sen --python python3.13` aplica los presupuestos de rendimiento, memoria y tamaño (véase [`rendimiento.md`](rendimiento.md)).
 - Solo ejecuta archivos `*.test.sen`; ignora `sen_modules`, `target` y `.git`.
 - Ordena las rutas y elimina duplicados.
 
