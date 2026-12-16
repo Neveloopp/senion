@@ -47,6 +47,7 @@ El bytecode se produce y se ejecuta en memoria. `sen run` y `sen archivo.sen` no
 | `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP con `std::net`, URLs. |
 | `src/fetch.rs` | Cliente HTTP/1.1 nativo con TLS, redirecciones y cuerpos binarios. |
 | `src/ws.rs` | Cliente WebSocket nativo sobre `tungstenite` y el mismo TLS que `fetch`. |
+| `src/tasks.rs` | Tareas con VMs aisladas en hilos y canales acotados con copia de datos. |
 | `src/tls.rs` | Configuración `rustls` compartida y arranque del proveedor RustCrypto. |
 | `src/pkg.rs` | Manifiesto `senion.json` y gestor de paquetes de GitHub. |
 | `src/builtins/` | Biblioteca estándar nativa instalada en la raíz de la VM: `bin.rs` (bytes), `crypto.rs` (hashes), etc. |
