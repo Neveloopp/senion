@@ -10,6 +10,12 @@ use senion::parser;
 use senion::pkg;
 use senion::release;
 use senion::vm::Vm;
+
+// musl's general-purpose allocator dominates allocation-heavy Senion programs.
+// mimalloc keeps the static release close to the glibc build without changing
+// any VM semantics.
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 use senion::VERSION;
 
 const HELP: &str = r#"Senion — small language, big leverage.

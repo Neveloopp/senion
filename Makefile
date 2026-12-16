@@ -4,6 +4,8 @@ SHELL := /bin/sh
 VERSION := $(shell sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n 1)
 SEN ?= ./target/release/sen
 MUSL_TARGET ?= x86_64-unknown-linux-musl
+MUSL_TRIPLE ?= x86_64-linux-musl
+MUSL_CC_VAR = CC_$(subst -,_,$(MUSL_TARGET))
 
 .PHONY: all build release static test check examples bench dist install clean fmt help
 
@@ -17,9 +19,13 @@ build:
 release:
 	cargo build --release
 
-## static: compila un binario Linux estático en target/
+## static: compila un binario Linux estático en target/ (requiere ZIG=/ruta/a/zig)
 static:
-	RUSTFLAGS='-C linker=rust-lld' cargo build --release --target $(MUSL_TARGET)
+	@: "$${ZIG:?set ZIG to the Zig executable (https://ziglang.org/download/)}"
+	RUSTFLAGS='-C linker=rust-lld' \
+		$(MUSL_CC_VAR)='$(CURDIR)/tools/musl-cc.sh' \
+		MUSL_TRIPLE='$(MUSL_TRIPLE)' \
+		cargo build --release --target $(MUSL_TARGET)
 	@printf 'target/%s/release/sen: ' "$(MUSL_TARGET)"; ls -lh target/$(MUSL_TARGET)/release/sen | awk '{print $$5}'
 
 ## test: pruebas de Rust, del lenguaje y de la documentación
@@ -51,7 +57,7 @@ dist:
 	rm -rf dist/stage
 	mkdir -p dist/stage/senion
 	cp README.md LICENSE NOTICE CONTRIBUTING.md CHANGELOG.md SECURITY.md Cargo.toml Cargo.lock install.sh install.ps1 Makefile .gitignore deny.toml dist/stage/senion/
-	cp -R src tests tools examples docs assets dist/stage/senion/
+	cp -R .cargo src tests tools examples docs assets dist/stage/senion/
 	cp -R .github dist/stage/senion/
 	if command -v zip >/dev/null 2>&1; then \
 		(cd dist/stage && zip -qr ../senion-$(VERSION).zip senion); \

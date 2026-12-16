@@ -75,68 +75,94 @@ jobs:
           command-arguments: advisories bans sources
 
   language:
-    name: Language suite
+    name: Language suite (musl)
     runs-on: ubuntu-latest
+    env:
+      SEN: ./target/x86_64-unknown-linux-musl/release/sen
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Toolchain
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Zig for musl C sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=0.17.1
+          archive="$RUNNER_TEMP/zig-x86_64-linux-$version.tar.xz"
+          curl -fsSL "https://ziglang.org/download/$version/zig-x86_64-linux-$version.tar.xz" -o "$archive"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-x86_64-linux-$version/zig" >> "$GITHUB_ENV"
 
       - name: Build
-        run: cargo build --release
+        shell: bash
+        run: |
+          set -euo pipefail
+          export RUSTFLAGS='-C linker=rust-lld'
+          export MUSL_TRIPLE=x86_64-linux-musl
+          export CC_x86_64_unknown_linux_musl="$PWD/tools/musl-cc.sh"
+          cargo build --release --target x86_64-unknown-linux-musl
 
       - name: Doctor
-        run: ./target/release/sen doctor
+        run: "$SEN" doctor
 
       - name: Language tests
-        run: ./target/release/sen test tests
+        run: "$SEN" test tests
 
       - name: Check examples
-        run: ./target/release/sen check examples
+        run: "$SEN" check examples
 
       - name: Documentation blocks
-        run: python3 tools/check_docs.py . ./target/release/sen
+        run: python3 tools/check_docs.py . "$SEN"
 
       - name: Binary HTTP and multipart
-        run: python3 tools/test_http.py ./target/release/sen
+        run: python3 tools/test_http.py "$SEN"
 
       - name: Fetch hardening
-        run: python3 tools/test_fetch.py ./target/release/sen
+        run: python3 tools/test_fetch.py "$SEN"
 
       - name: Cycle collector stress
-        run: python3 tools/test_gc.py ./target/release/sen
+        run: python3 tools/test_gc.py "$SEN"
 
       - name: Smoke fuzzing
-        run: python3 tools/fuzz_smoke.py ./target/release/sen
+        run: python3 tools/fuzz_smoke.py "$SEN"
 
       - name: Native WebSocket client
-        run: python3 tools/test_ws.py ./target/release/sen
+        run: python3 tools/test_ws.py "$SEN"
 
       - name: Isolated tasks and channels
-        run: python3 tools/test_tasks.py ./target/release/sen
+        run: python3 tools/test_tasks.py "$SEN"
 
       - name: Installer download and uninstall
-        run: python3 tools/test_install.py ./target/release/sen
+        run: python3 tools/test_install.py "$SEN"
 
       - name: Benchmarks
-        run: python3 tools/bench.py ./target/release/sen
+        run: python3 tools/bench.py "$SEN" --python python3
 
       - name: Run examples
         run: |
-          ./target/release/sen run examples/hello.sen
-          ./target/release/sen examples/tour.sen
-          ./target/release/sen run examples/data.sen
-          ./target/release/sen run examples/imports/main.sen
-          ./target/release/sen -e 'echo("inline")'
-          echo 'echo("stdin")' | ./target/release/sen -
+          "$SEN" run examples/hello.sen
+          "$SEN" examples/tour.sen
+          "$SEN" run examples/data.sen
+          "$SEN" run examples/imports/main.sen
+          "$SEN" -e 'echo("inline")'
+          echo 'echo("stdin")' | "$SEN" -
 
       - name: Installer smoke test
         run: |
           mkdir -p "$RUNNER_TEMP/sen-bin"
           PATH="$RUNNER_TEMP/sen-bin:$PATH" \
-            SENION_BIN=./target/release/sen \
+            SENION_BIN="$SEN" \
             SENION_INSTALL_DIR="$RUNNER_TEMP/sen-bin" \
             sh ./install.sh
           "$RUNNER_TEMP/sen-bin/sen" version

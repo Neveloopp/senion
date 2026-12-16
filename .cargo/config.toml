@@ -1,0 +1,10 @@
+# mimalloc eagerly commits a 4 MiB arena on overcommit Linux by default. That
+# makes a hello-world process exceed Senion's 6 MiB RSS budget, so commit pages
+# on demand instead. This is a compile-time default in mimalloc v3 and cannot
+# be changed safely after the first allocation.
+[env]
+CFLAGS_x86_64_unknown_linux_gnu = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"
+CFLAGS_x86_64_unknown_linux_musl = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"
+CFLAGS_aarch64_unknown_linux_gnu = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"
+CFLAGS_aarch64_unknown_linux_musl = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"
+CFLAGS_aarch64_linux_android = "-DMI_DEFAULT_ARENA_EAGER_COMMIT=0"

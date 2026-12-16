@@ -49,12 +49,33 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      - name: Zig for musl C sources
+        if: contains(matrix.target, 'musl')
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=0.17.1
+          archive="$RUNNER_TEMP/zig-x86_64-linux-$version.tar.xz"
+          curl -fsSL "https://ziglang.org/download/$version/zig-x86_64-linux-$version.tar.xz" -o "$archive"
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  $archive" | sha256sum -c -
+          tar -xJf "$archive" -C "$RUNNER_TEMP"
+          echo "ZIG=$RUNNER_TEMP/zig-x86_64-linux-$version/zig" >> "$GITHUB_ENV"
+
       - name: Build
         shell: bash
         run: |
           set -euo pipefail
           case "${{ matrix.target }}" in
-            *musl*) export RUSTFLAGS='-C linker=rust-lld' ;;
+            x86_64-unknown-linux-musl)
+              export RUSTFLAGS='-C linker=rust-lld'
+              export MUSL_TRIPLE=x86_64-linux-musl
+              export CC_x86_64_unknown_linux_musl="$PWD/tools/musl-cc.sh"
+              ;;
+            aarch64-unknown-linux-musl)
+              export RUSTFLAGS='-C linker=rust-lld'
+              export MUSL_TRIPLE=aarch64-linux-musl
+              export CC_aarch64_unknown_linux_musl="$PWD/tools/musl-cc.sh"
+              ;;
           esac
           cargo build --release --target "${{ matrix.target }}"
 
@@ -103,7 +124,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          export CC_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang"
+          export AR_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
           cargo build --release --target aarch64-linux-android
           mkdir -p pkg
           cp target/aarch64-linux-android/release/sen pkg/
