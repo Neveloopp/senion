@@ -177,7 +177,7 @@ test("GitHub responde", fn()
 end)
 ```
 
-Para probar un servidor web, lanza `web.serve` en un proceso aparte y consulta con `curl` o `http.get`. El servidor acepta y lee conexiones en hilos de trabajo, pero el handler se ejecuta en el hilo de la VM, así que el cliente debe ir en otro proceso.
+Para probar un servidor web, lanza `web.serve` en un proceso aparte o en una tarea con `tasks.spawn`, y consulta con `curl` o `http.get` desde otro proceso o tarea. El servidor acepta y lee conexiones en hilos de trabajo, pero el handler se ejecuta en el hilo de su VM. `tools/test_tasks.py` comprueba además un cliente WebSocket y `web.serve` avanzando a la vez con un canal entre ambos.
 
 ## Pruebas del compilador y la VM
 

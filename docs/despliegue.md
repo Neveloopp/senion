@@ -4,7 +4,8 @@ Senion está pensado para servicios pequeños: un webhook de WhatsApp, un bot de
 
 ## Modelo de ejecución
 
-- El servidor HTTP (`web.serve`) lee peticiones en hilos de trabajo, pero ejecuta los handlers de uno en uno en la VM.
+- El servidor HTTP (`web.serve`) lee peticiones en hilos de trabajo, pero ejecuta los handlers de uno en uno en cada VM.
+- Para WebSocket + HTTP simultáneos, usa `tasks.spawn` y un canal: cada tarea tiene una VM aislada y los mensajes son copias de datos, sin memoria compartida.
 - Los bots por polling ejecutan un bucle infinito con `while true` y `sleep`.
 - Como cliente, `fetch.*` y `ws.*` son nativos e incluyen TLS (`https`/`wss`) sin `curl`. El servidor es HTTP/1.1 con keep-alive y TLS opcional (`tls: {cert, key}`), sin HTTP/2; admite cuerpos binarios y `multipart/form-data`.
 - Para producción, coloca el servidor detrás de un proxy inverso que gestione TLS y límites.

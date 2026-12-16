@@ -65,7 +65,7 @@ El instalador descarga el binario de la release que corresponde a tu plataforma,
 ### Desde el zip de distribución
 
 ```bash
-unzip senion-1.0.0-beta.6.zip
+unzip senion-1.0.0-beta.7.zip
 cd senion
 ./install.sh
 sen doctor
@@ -203,10 +203,11 @@ Senion no impone un framework. La biblioteca estándar cubre lo necesario:
 - **WhatsApp Cloud API:** webhook con verificación y respuestas (`examples/whatsapp-webhook.sen`).
 - **APIs web:** rutas, parámetros, JSON, HTML, redirecciones y archivos estáticos (`examples/api.sen`).
 - **WebSockets:** cliente `ws.connect` para `ws://` y `wss://`.
+- **Concurrencia aislada:** `tasks.spawn` ejecuta otra VM en un hilo y los canales `tasks.*` copian datos, sin memoria compartida.
 - **Criptografía:** hashes, HMAC, base64 y aleatoriedad con `crypto.*`.
 - **Integraciones:** ejecuta `git`, `curl` o cualquier proceso con `proc.run` / `proc.shell`.
 
-El servidor HTTP acepta conexiones, lee y escribe en hilos de trabajo, pero ejecuta el handler de una en una en la VM. Así una conexión lenta no bloquea al resto, sin introducir concurrencia dentro del lenguaje. Soporta keep-alive y TLS con `tls: {cert, key}`; para producción, colócalo detrás de un proxy inverso. Como cliente, en cambio, `fetch` y `ws` negocian TLS por sí solos, sin `curl`. Ver [`docs/despliegue.md`](docs/despliegue.md).
+El servidor HTTP acepta conexiones, lee y escribe en hilos de trabajo, pero ejecuta el handler de una en una en cada VM. Así una conexión lenta no bloquea al resto. Para WebSocket + HTTP simultáneos, `tasks.spawn` crea otra VM aislada y los canales copian datos entre ambas. El servidor soporta keep-alive y TLS con `tls: {cert, key}`; para producción, colócalo detrás de un proxy inverso. Como cliente, en cambio, `fetch` y `ws` negocian TLS por sí solos, sin `curl`. Ver [`docs/despliegue.md`](docs/despliegue.md).
 
 ## Documentación
 
@@ -223,7 +224,7 @@ El servidor HTTP acepta conexiones, lee y escribe en hilos de trabajo, pero ejec
 
 ## Estado del proyecto
 
-Senion **1.0.0-beta.6** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). Los objetivos de arranque y memoria se cumplen en Linux x86_64; el de velocidad se cumple **a nivel de script completo** (tiempo total de extremo a extremo), no en microbenchmarks ni en todos los casos. Los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
+Senion **1.0.0-beta.7** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `fetch` (HTTP con TLS) y `ws` (WebSocket). Los objetivos de arranque y memoria se cumplen en Linux x86_64; el de velocidad se cumple **a nivel de script completo** (tiempo total de extremo a extremo), no en microbenchmarks ni en todos los casos. Los números están en [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
 
 - código fuente `.sen` en texto; sin `.senc`, cachés ni formatos binarios propios;
 - compilación a bytecode en memoria y ejecución directa con `sen run` o `sen archivo.sen`;
@@ -236,7 +237,7 @@ El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el nú
 
 ## English
 
-**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.6`, not a stable release.
+**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.7`, not a stable release.
 
 ```bash
 git clone https://github.com/Neveloopp/senion.git

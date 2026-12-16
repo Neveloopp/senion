@@ -2,6 +2,17 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.7] — 2026-12-15
+
+### Añadido
+
+- **B-10/L-09:** espacio `tasks` con `spawn`, `join`, `alive`, `channel`, `send`, `recv` y `close`. Cada tarea ejecuta un archivo `.sen` en un hilo con una VM aislada; los canales acotados copian datos (incluidos BigInt y bytes), con plazos y cierre, sin compartir memoria. Un WebSocket y `web.serve` pueden avanzar simultáneamente.
+- `tools/test_tasks.py`: prueba de integración de WebSocket + HTTP en tareas distintas; `tests/tasks.test.sen` cubre canales, límites, cierre y errores del trabajador.
+
+### Cambiado
+
+- La limitación de una única VM bloqueante queda revertida tras la revisión del usuario. Cada VM sigue siendo de un solo hilo, pero el proceso puede tener varias VMs aisladas que se comunican por copias de datos.
+
 ## [1.0.0-beta.6] — 2026-12-15
 
 Sección C incluida. **No es estable** mientras queden hallazgos abiertos (ver [`docs/PROGRESO.md`](PROGRESO.md)).

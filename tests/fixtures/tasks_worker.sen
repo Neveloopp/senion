@@ -1,0 +1,14 @@
+fn main()
+    canal := args()[0]
+    numero := int(args()[1])
+    tasks.send(canal, {
+        recibido: args()[1],
+        suma: numero + 1,
+        items: [1, 2, 3],
+        grande: 9223372036854775808,
+        datos: bytes([0, 1, 255])
+    })
+    # La capacidad del canal es 1: este envío espera hasta que el padre lea.
+    tasks.send(canal, "segundo")
+    return {listo: true}
+end

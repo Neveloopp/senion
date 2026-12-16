@@ -27,6 +27,7 @@ pub fn install(vm: &mut Vm) {
         system::install(&mut env.vars);
         crate::fetch::install(&mut env.vars);
         crate::ws::install(&mut env.vars);
+        crate::tasks::install(&mut env.vars);
     }
     crate::net::install(vm);
 }

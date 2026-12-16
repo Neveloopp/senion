@@ -114,6 +114,9 @@ jobs:
       - name: Native WebSocket client
         run: python3 tools/test_ws.py ./target/release/sen
 
+      - name: Isolated tasks and channels
+        run: python3 tools/test_tasks.py ./target/release/sen
+
       - name: Installer download and uninstall
         run: python3 tools/test_install.py ./target/release/sen
 

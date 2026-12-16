@@ -30,6 +30,7 @@ test: release
 	python3 tools/test_http.py $(SEN)
 	python3 tools/test_fetch.py $(SEN)
 	python3 tools/test_ws.py $(SEN)
+	python3 tools/test_tasks.py $(SEN)
 	python3 tools/test_install.py $(SEN)
 	python3 tools/test_gc.py $(SEN)
 	python3 tools/fuzz_smoke.py $(SEN)

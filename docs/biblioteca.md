@@ -1,6 +1,6 @@
 # Biblioteca estándar
 
-La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `crypto`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `fetch`, `ws`, `web`, `url`).
+La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `crypto`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `fetch`, `ws`, `web`, `url`, `tasks`).
 
 Convenciones de esta página:
 
@@ -601,6 +601,41 @@ when mensaje != nil then
 end
 ws.close(id, 1000)
 ```
+
+## Tareas y canales (`tasks`)
+
+`tasks.spawn` ejecuta un archivo `.sen` en un hilo con una VM nueva, su propia pila de 64 MB y su propia biblioteca estándar. No comparte variables, listas, mapas, cierres ni conexiones con la VM que lo lanza. Las rutas relativas se resuelven desde el archivo actual y `args()` del trabajador recibe la lista de textos indicada. Esto permite, por ejemplo, mantener un cliente WebSocket en una tarea mientras otra ejecuta `web.serve`.
+
+| Función | Descripción |
+| --- | --- |
+| `tasks.spawn(ruta, argumentos?)` | Ejecuta el archivo en una VM aislada y devuelve un id entero. `argumentos` es una lista de textos. Máximo 64 tareas activas. |
+| `tasks.join(id, timeout_ms?)` | Espera al trabajador y devuelve el valor de `main`; propaga su error. `0` u omitido espera sin límite; otro valor es un plazo en milisegundos. |
+| `tasks.alive(id)` | `true` mientras el trabajador sigue ejecutándose; `false` al terminar o si ya se hizo `join`. |
+| `tasks.channel(nombre, capacidad?)` | Crea un canal con nombre y capacidad acotada (1024 por defecto). Si el nombre ya existía, cierra el canal anterior y crea uno vacío. |
+| `tasks.send(nombre, valor, timeout_ms?)` | Envía una copia del valor; espera si el canal está lleno. Error al vencer el plazo o si está cerrado. |
+| `tasks.recv(nombre, timeout_ms?)` | Recibe el siguiente valor; espera si el canal está vacío. Error al vencer el plazo o si está cerrado y vacío. |
+| `tasks.close(nombre)` | Cierra el canal y despierta a quienes esperan. Los valores ya encolados se pueden leer antes del error de cierre. |
+
+Los canales transportan `nil`, booleanos, enteros (incluida precisión arbitraria), floats, texto, bytes, listas y mapas. Cada envío hace una **copia profunda**: no hay memoria compartida. Se rechazan funciones, cierres, rangos e iteradores, así como estructuras cíclicas o de más de 128 niveles. Texto y bytes están limitados a 64 MiB por mensaje y los contenedores a 1.000.000 de elementos.
+
+```senion
+# main.sen
+tasks.channel("eventos", 16)
+worker := tasks.spawn("worker.sen", ["eventos", "41"])
+echo(tasks.recv("eventos", 5000))  # {respuesta: 42}
+echo(tasks.join(worker, 5000))     # listo
+```
+
+```senion
+# worker.sen
+fn main()
+    canal := args()[0]
+    tasks.send(canal, {respuesta: int(args()[1]) + 1})
+    return "listo"
+end
+```
+
+Los plazos se expresan en milisegundos y `0` significa esperar indefinidamente. Usa `attempt` para tratar un plazo vencido sin detener el programa. Las tareas que no reciben `join` continúan hasta terminar; el proceso no espera a las que sigan activas al salir. `exit` termina el proceso completo, no solo la tarea.
 
 ## Servidor web
 

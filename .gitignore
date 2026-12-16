@@ -5,3 +5,5 @@ sen_modules/
 .DS_Store
 /fuzz/target
 /fuzz/artifacts
+__pycache__/
+*.pyc

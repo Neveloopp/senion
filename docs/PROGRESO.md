@@ -1,4 +1,4 @@
-# Progreso de la auditoría de Senion 1.0.0-beta.6
+# Progreso de la auditoría de Senion 1.0.0-beta.7
 
 ## Instrucciones permanentes
 
@@ -48,17 +48,17 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | B-02 | Media | completado | (commit B-02) | `tools/test_http.py` | 404 en recorrido de ruta |
 | B-03 | Media | completado | (commit B-03) | `tools/test_http.py` | chunked de entrada |
 | B-04 | Media | completado | (commit B-04) | `src/lexer.rs` | BOM UTF-8 |
-| B-05 | Media | justificado | | `docs/especificacion.md` | `for` por iteración vs `while` compartido (diseño, documentado) |
+| B-05 | Media | aprobado | aprobado 2026-12-15 | `docs/especificacion.md` | `for` por iteración vs `while` compartido (diseño aprobado) |
 | B-06 | Baja | completado | (commit B-06/S-04) | `tools/test_http.py` | Content-Length negativo → 400 |
 | B-07 | Baja | completado | (commit B-07) | `tools/test_http.py` | URL absoluta en la petición |
-| B-08 | Baja | justificado | | `docs/lenguaje.md` | escapes desconocidos literales (diseño, documentado) |
-| B-09 | Baja | justificado | | `docs/especificacion.md` | `:=` redefine el nombre (diseño, documentado) |
-| B-10 | Baja | justificado | | `docs/arquitectura.md` | E/S bloqueante sin concurrencia (diseño) |
+| B-08 | Baja | aprobado | aprobado 2026-12-15 | `docs/lenguaje.md` | escapes desconocidos literales (diseño aprobado) |
+| B-09 | Baja | aprobado | aprobado 2026-12-15 | `docs/especificacion.md` | `:=` redefine el nombre (diseño aprobado) |
+| B-10 | Baja | completado | (commit B-10/L-09) | `tests/tasks.test.sen`, `tools/test_tasks.py` | tareas aisladas y canales; WebSocket + HTTP simultáneos |
 | B-11 | Baja | completado | (commit B-11) | `tools/test_fetch.py` | `header_values` y `cookies` |
 | B-12 | Baja | completado | (commit B-12) | `tests/core.test.sen` | profundidad de recursión |
 | S-01 | Media | completado | (commit S-01) | `src/pkg.rs` tests | `senion.lock` con commit fijado |
 | S-02 | Media | completado | (commit S-02) | `tools/test_install.py`, `tools/test_upgrade.py` | Ed25519 + GPG, `sen verify-release`, `sen upgrade` verifica antes de ejecutar |
-| S-03 | Media | justificado | | `docs/arquitectura.md` | proveedor TLS puro fijado (decisión, documentada) |
+| S-03 | Media | aprobado | aprobado 2026-12-15 | `docs/arquitectura.md` | proveedor TLS puro fijado (diseño aprobado) |
 | S-04 | Media | completado | (commit B-06/S-04) | `tools/test_http.py` | request smuggling |
 | S-05 | Baja | completado | (commit S-05) | `tools/test_http.py` | symlinks en estáticos |
 | S-06 | Baja | completado | (commit S-06) | `src/net.rs` | temporales de `http.*` |
@@ -73,7 +73,7 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | L-06 | — | completado | (commit L-06) | `tests/core.test.sen` | `f?.(...)` con cortocircuito |
 | L-07 | — | completado | (commit L-07/perf) | `tests/bigint.test.sen` + `tools/bench.py` | enteros arbitrarios con promoción al desbordar; ruta rápida sin `BigInt` |
 | L-08 | — | completado | (commit L-08) | `tests/core.test.sen` | `attempt` devuelve `error_info` estructurado |
-| L-09 | — | justificado | | `docs/arquitectura.md` | sin concurrencia (decisión de diseño) |
+| L-09 | — | completado | (commit B-10/L-09) | `tests/tasks.test.sen`, `tools/test_tasks.py` | `tasks.spawn`/`join` y canales con copia profunda |
 | L-10 | — | completado | (commit L-10) | `tools/test_http.py` | `web.static` con estado en `NativeClosure` |
 | L-11 | — | completado | (commit L-11) | `tools/test_http.py` | keep-alive, pipeline y TLS de servidor |
 | P-01 | — | completado | beta.5 | `tools/bench.py` | mapa híbrido |
@@ -90,21 +90,24 @@ Solo se declara terminado cuando, en la misma sesión: (1) todas las filas está
 | G-ESTAB | Puerta | completado | (commit docs) | `docs/estabilidad.md` | política de estabilidad |
 | G-ESPEC | Puerta | completado | (commit docs) | `docs/especificacion.md` + tests | EBNF y semántica; conformidad = tests |
 | G-PERF | Puerta | completado | (commit P-02/P-03) | `tools/bench.py` | gate por perfil |
-| G-RELEASE | Puerta | completado | v1.0.0-beta.6 (`ad1ceed`) | workflow `Release` 49660565391 + verificación independiente | tag anotado; SHA-256, Ed25519, GPG, `install.sh`, `install.ps1` y `sen upgrade` verificados |
+| G-RELEASE | Puerta | en curso | beta.6: `ad1ceed`; beta.7 pendiente | beta.6: workflow `Release` 49660565391 + verificación independiente | beta.6 verificada; falta publicar beta.7 con B-10/L-09 |
 
-## Justificaciones y plan (pendiente de aprobación del usuario)
+## Decisiones de diseño y aprobaciones
 
-Las siguientes filas **no** están completadas. Se documenta el motivo y el plan; según la Regla 4, una justificación de diseño necesita la aprobación del usuario.
+El usuario revisó las decisiones el 2026-12-15. **B-05, B-08, B-09 y S-03 quedaron aprobadas.** **B-10/L-09 no se aprobó como limitación de diseño:** se reabrió y se implementó el espacio `tasks`.
 
-**Decisiones de diseño (justificadas, pendiente de aprobación):**
+**Decisiones de diseño aprobadas:**
 
 - **B-05** (`for` por iteración, `while` compartido): es la semántica de Python y está descrita en [`especificacion.md`](especificacion.md). Unificar `while` rompería programas existentes. Se mantiene y se documenta.
 - **B-08** (escapes desconocidos literales): conservar `\q` tal cual evita romper rutas de Windows (`C:\ruta`). Se mantiene; los escapes conocidos están documentados en [`lenguaje.md`](lenguaje.md).
 - **B-09** (`x := x` redefine): `:=` define o reemplaza un nombre. Un error rompería patrones válidos como `when c then x := 1 otherwise x := 2 end`. Se documenta en [`especificacion.md`](especificacion.md).
-- **B-10 / L-09** (E/S bloqueante, sin concurrencia): el lenguaje es de un solo hilo por diseño (ver `arquitectura.md#concurrencia`). Un bot con WebSocket + HTTP simultáneos necesita un modelo de concurrencia que no es un parche puntual.
 - **S-03** (proveedor TLS): `rustls` con `rustls-rustcrypto` puro evita C/`ring` y permite compilar sin toolchain de C; se fija la versión. Riesgo aceptado y documentado mientras el proyecto esté en beta.
 
-**Pendientes con plan concreto:**
+**Decisión reabierta e implementada:**
+
+- **B-10 / L-09:** en lugar de aceptar E/S bloqueante sin concurrencia, `tasks.spawn` ejecuta archivos en VMs aisladas con hilos propios y los canales `tasks.*` copian datos entre ellas. No hay memoria compartida. La reproducción de WebSocket + HTTP simultáneos está en `tools/test_tasks.py`.
+
+**Implementaciones relacionadas:**
 
 - **S-02 / G-LOCK:** resuelto con Ed25519 (`SHA256SUMS.ed25519`, clave embebida en `sen` e instaladores) y firma GPG adicional (`SHA256SUMS.asc`). `sen upgrade` verifica firma y hash del instalador antes de ejecutarlo. Pruebas: `tools/test_install.py`, `tools/test_upgrade.py`.
 - **L-02, L-03, L-04, L-06, L-07, L-08, L-10, L-11:** funcionalidad nueva (fechas con zona, regex, `format`, llamada opcional, enteros grandes, errores estructurados, estáticos componibles, keep-alive/TLS de servidor).
@@ -146,3 +149,5 @@ Las siguientes filas **no** están completadas. Se documenta el motivo y el plan
 - G-UNSAFE: `cargo-deny` fallaba por `chrono`/`chrono-tz` (RUSTSEC-2026-0543/0555), `url` 2.5.7 (RUSTSEC-2026-0592) y `rustls` 0.23.35 (RUSTSEC-2026-0285/0346/0348/0349). Migración a `jiff`, `url` 2.5.9, `rustls` 0.23.49 y `rustls-pki-types` para PEM. `cargo deny check advisories bans sources`: ok.
 - L-02: `time.format` y `time.parse` con zonas IANA (`America/New_York`), UTC y desplazamientos fijos (`+02:00`), DST incluido. Pruebas en `tests/core.test.sen`. La implementación usa `jiff` con la base de zonas incluida en el binario (sustituye a `chrono`/`chrono-tz`, que quedaron sin mantenimiento).
 - G-RELEASE: tag anotado `v1.0.0-beta.6` sobre `ad1ceed`, publicado por el workflow `Release` 49660565391 (seis builds y `Publish release`, todo verde). Verificación independiente contra la release real: `sha256sum -c SHA256SUMS` (9/9), `openssl pkeyutl -verify` y `sen verify-release` para Ed25519, `gpg --verify` con la clave RSA 4096 `C76E ADD5 BCB9 81C8 FDB7 2356 8313 612A 81A6 B2EC`, `install.sh` con `SENION_REQUIRE_SIGNATURE=1` y `sen upgrade` instalando `sen 1.0.0-beta.6`. `install.ps1` publicado es byte a byte el mismo que pasó el smoke test del job `Build (windows-latest)`; el zip de Windows está íntegro y contiene `sen.exe` (no hay Windows/pwsh en este host para repetir la ejecución).
+- Aprobaciones (2026-12-15): el usuario aprobó B-05, B-08, B-09 y S-03. Rechazó mantener B-10/L-09 como limitación de diseño y pidió implementar concurrencia.
+- B-10/L-09: nuevo espacio `tasks` con `spawn`, `join`, `alive`, `channel`, `send`, `recv` y `close`. Cada trabajador compila un archivo en una VM nueva con pila de 64 MB; no cruza ningún `Rc` ni cierre. Los canales son colas acotadas con plazos y copia profunda de datos (BigInt y bytes incluidos). Pruebas: `tests/tasks.test.sen` (60 pruebas de lenguaje en total), cuatro pruebas Rust de conversión y sincronización, y `tools/test_tasks.py`, donde un WebSocket en una tarea envía un evento a un handler de `web.serve` en otra.

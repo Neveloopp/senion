@@ -10,7 +10,7 @@ Senion es un intérprete de bytecode escrito en Rust. Casi todo se apoya en la b
 - **Diagnósticos útiles.** Cada instrucción conserva archivo y línea; los errores muestran una traza.
 - **Portabilidad.** El bytecode es una estructura en memoria; el único artefacto portable es el código `.sen`.
 
-No es un objetivo competir en rendimiento con lenguajes compilados nativamente ni soportar hilos, clases, macros o metaprogramación.
+No es un objetivo competir en rendimiento con lenguajes compilados nativamente ni soportar clases, macros o metaprogramación. La concurrencia se limita a VMs aisladas con canales de datos, sin memoria compartida ni `async`/`await`.
 
 ## Flujo de compilación
 
@@ -133,7 +133,7 @@ Instrucciones principales:
 | Operadores | `Unary`, `Binary` (`Add`, `Sub`, `Mul`, `Div`, `FloorDiv`, `Mod`, `Pow`, comparaciones, `In`, rangos) |
 | Control | `Jump`, `JumpIfFalse`, `JumpIfNotNil` |
 | Funciones | `Call`, `CallNameBinaryConstArg`, `Return`, `ReturnName`, `ReturnConst`, `ReturnBinary`, `ReturnIfBinaryConst`, `MakeClosure`, `HasArg` |
-| Fusionadas | `GetBinaryConst`, `BinaryConst`, `SetBinaryConst` |
+| Fusionadas | `GetBinaryConst`, `BinaryConst`, `SetBinaryConst`, `GetBinaryVar`, `SetBinaryVar` |
 | Iteración | `IterInit`, `IterNext`, `EnterScope`, `ExitScope` |
 | Patrones | `BindPat`, `TryPat`, `CheckType`, `HasKey`, `ListRest` |
 | Utilidades | `IndexConst`, `Len`, `ToText`, `Fail` |
@@ -262,13 +262,16 @@ Medición del 2026-12-13 en Linux x86_64 (musl, `release`), con el binario de ~3
 
 ## Concurrencia
 
-El lenguaje no tiene hilos, `async` ni canales, y la VM ejecuta una sola instrucción a la vez. La concurrencia existe solo en los bordes, en Rust:
+Cada VM ejecuta una sola instrucción a la vez, pero un proceso puede tener varias VMs aisladas. No hay `async`/`await`, memoria compartida ni planificador dentro de una VM:
 
-- `web.serve` acepta conexiones y las lee en hilos de trabajo, pero pasa cada petición al hilo de la VM, que ejecuta un handler cada vez.
-- `fetch.*` y `ws.*` son llamadas nativas bloqueantes: mientras esperan la red, la VM no avanza. Para varias tareas a la vez, usa hilos de sistema externos o divide el trabajo entre procesos.
+- `tasks.spawn(ruta, argumentos)` compila y ejecuta un archivo `.sen` en un hilo nuevo con una VM y una pila de 64 MB propias. Como máximo hay 64 tareas activas; `tasks.join` espera y devuelve el valor de `main` o propaga el error, y `tasks.alive` consulta el estado.
+- Los canales con nombre son colas acotadas protegidas por `Mutex` y `Condvar`. `tasks.send` y `tasks.recv` bloquean solo la VM desde la que se llaman y admiten plazos. `tasks.close` despierta a los esperantes.
+- Solo cruzan datos (`nil`, booleanos, enteros, floats, texto, bytes, listas y mapas), copiados a una representación `Send`. Ningún `Rc`, cierre, entorno, rango o iterador cruza el hilo. Las estructuras cíclicas o demasiado profundas se rechazan.
+- `web.serve` acepta conexiones y las lee en hilos de trabajo, pero pasa cada petición al hilo de su VM, que ejecuta un handler cada vez. Varias VMs pueden servir o consumir red a la vez; `tools/test_tasks.py` ejecuta un WebSocket en una tarea y `web.serve` en otra.
+- `fetch.*` y `ws.*` son llamadas nativas bloqueantes: esperan solo a la VM que las invocó, no al resto de tareas.
 - `proc.run`/`proc.shell` también bloquean, aunque permiten lanzar procesos en segundo plano si el programa no espera a que terminen.
 
-Un `try/except`, un planificador o un `await` no existen por diseño; el objetivo es que cada programa sea fácil de seguir de arriba abajo.
+El objetivo sigue siendo que cada programa sea fácil de seguir de arriba abajo: la concurrencia es explícita y la única comunicación es por copias de datos.
 
 ## Pruebas de la implementación
 

@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.6. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.7. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -10,7 +10,7 @@ Senion busca tres cosas:
 2. **Trabajar con pipelines.** Los datos fluyen de izquierda a derecha.
 3. **Mantenerse pequeño.** El compilador, la VM y la biblioteca estándar se distribuyen en un solo binario; las dependencias de Rust quedan encapsuladas y no llegan al usuario.
 
-No hay clases, herencia, macros, hilos ni un runtime asíncrono. Hay funciones, cierres, listas, mapas, patrones, módulos y una biblioteca integrada.
+No hay clases, herencia, macros ni un runtime `async`/`await`. Hay funciones, cierres, listas, mapas, patrones, módulos y una biblioteca integrada. La concurrencia se hace con `tasks`: hilos con VMs aisladas y canales que copian datos, nunca memoria compartida.
 
 ## Archivos y programa
 
