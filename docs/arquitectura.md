@@ -1,6 +1,6 @@
 # Arquitectura interna
 
-Senion es un intérprete de bytecode escrito en Rust. La mayor parte se apoya en la biblioteca estándar; para TLS, criptografía, HTTP/WebSocket, JSON de fechas, regex, enteros grandes y el asignador global usa crates acotados. TLS y criptografía son de Rust puro (`rustls` con `rustls-rustcrypto`, sin OpenSSL ni runtime asíncrono), mientras que `mimalloc` es el asignador global escrito en C y se compila con `cc-rs`. Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
+Senion es un intérprete de bytecode escrito en Rust. La mayor parte se apoya en la biblioteca estándar; para TLS, criptografía, HTTP/WebSocket, fechas con zona horaria, regex, enteros grandes y el asignador global usa crates acotados. TLS y criptografía son de Rust puro (`rustls` con `rustls-rustcrypto`, sin OpenSSL ni runtime asíncrono), mientras que `mimalloc` es el asignador global escrito en C y se compila con `cc-rs`. Esta página describe cómo se transforma un archivo `.sen` en ejecución y qué decisiones de diseño hay detrás.
 
 ## Objetivos
 
@@ -245,7 +245,7 @@ La columna es aproximada: se calcula la indentación de la línea. No hay interv
 
 ## Rendimiento y recursos
 
-Medición del 2026-12-16 en Linux x86_64 (musl estático, `release`, `mimalloc`), con el binario publicado `1.0.0-beta.8` de 6.615.256 bytes (6,31 MiB, TLS incluido) y CPython 3.13.18:
+Medición del 2026-12-16 en Linux x86_64 (musl estático, `release`, `mimalloc`), con el binario publicado `1.0.0-beta.8` de 6.614.552 bytes (6,31 MiB, TLS incluido; la compilación local del mismo commit midió 6.615.256 bytes) y CPython 3.13.18:
 
 | Prueba | Senion | CPython 3.13.18 | Presupuesto aplicado |
 | --- | ---: | ---: | --- |

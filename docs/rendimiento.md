@@ -49,7 +49,7 @@ La memoria se lee con `SENION_MEMORY_REPORT=1`, que imprime el pico de RSS (`VmH
 
 ## Medición de referencia
 
-Del 2026-12-16, Linux x86_64, binario musl `release` estático de la versión `1.0.0-beta.8` (6.615.256 bytes, 6,31 MiB) con CPython 3.13.18:
+Del 2026-12-16, Linux x86_64, binario musl `release` estático de la versión `1.0.0-beta.8` (6.614.552 bytes, 6,31 MiB, el binario publicado; la compilación local del mismo commit midió 6.615.256 bytes) con CPython 3.13.18:
 
 | Prueba | Senion | CPython 3.13.18 | Resultado |
 | --- | ---: | ---: | --- |
