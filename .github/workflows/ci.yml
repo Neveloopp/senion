@@ -114,13 +114,13 @@ jobs:
           cargo build --release --target x86_64-unknown-linux-musl
 
       - name: Doctor
-        run: "$SEN" doctor
+        run: '"$SEN" doctor'
 
       - name: Language tests
-        run: "$SEN" test tests
+        run: '"$SEN" test tests'
 
       - name: Check examples
-        run: "$SEN" check examples
+        run: '"$SEN" check examples'
 
       - name: Documentation blocks
         run: python3 tools/check_docs.py . "$SEN"
