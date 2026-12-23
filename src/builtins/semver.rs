@@ -430,12 +430,23 @@ fn parse_alternative(text: &str, name: &str) -> Result<Vec<Bound>, RuntimeError>
                 });
             }
             index += 3;
+        } else if is_bare_operator(tokens[index]) && index + 1 < tokens.len() {
+            let joined = format!("{}{}", tokens[index], tokens[index + 1]);
+            parse_comparator(&joined, name, &mut bounds)?;
+            index += 2;
         } else {
             parse_comparator(tokens[index], name, &mut bounds)?;
             index += 1;
         }
     }
     Ok(bounds)
+}
+
+fn is_bare_operator(token: &str) -> bool {
+    matches!(
+        token,
+        ">=" | "<=" | ">" | "<" | "=" | "==" | "!=" | "^" | "~" | "~>"
+    )
 }
 
 fn parse_comparator(text: &str, name: &str, bounds: &mut Vec<Bound>) -> Result<(), RuntimeError> {
@@ -733,6 +744,8 @@ mod tests {
             ("2.0.0", "1.x", false),
             ("1.2.7", ">=1.2.0 <2.0.0", true),
             ("2.0.0", ">=1.2.0 <2.0.0", false),
+            ("1.2.7", ">= 1.2.0 < 2.0.0", true),
+            ("2.0.0", ">= 1.2.0 < 2.0.0", false),
             ("1.2.3", "1.2.3 || 2.0.0", true),
             ("1.2.3-beta.1", ">=1.2.3-beta.1 <2.0.0", true),
             ("1.2.3-beta.1", ">=1.2.3 <2.0.0", false),
