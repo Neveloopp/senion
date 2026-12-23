@@ -7,7 +7,7 @@ Senion está pensado para servicios pequeños: un webhook de WhatsApp, un bot de
 - El servidor HTTP (`web.serve`) lee peticiones en hilos de trabajo, pero ejecuta los handlers de uno en uno en cada VM.
 - Para WebSocket + HTTP simultáneos, usa `tasks.spawn` y un canal: cada tarea tiene una VM aislada y los mensajes son copias de datos, sin memoria compartida.
 - Los bots por polling ejecutan un bucle infinito con `while true` y `sleep`.
-- Como cliente, `fetch.*` y `ws.*` son nativos e incluyen TLS (`https`/`wss`) sin `curl`. El servidor es HTTP/1.1 con keep-alive y TLS opcional (`tls: {cert, key}`), sin HTTP/2; admite cuerpos binarios y `multipart/form-data`.
+- Como cliente, `http.*`, `fetch.*` y `ws.*` son nativos e incluyen TLS (`https`/`wss`) sin `curl`. El servidor es HTTP/1.1 con keep-alive y TLS opcional (`tls: {cert, key}`), sin HTTP/2; admite cuerpos binarios y `multipart/form-data`.
 - Para producción, puedes colocar el servidor detrás de un proxy inverso que añada HTTP/2, TLS gestionado o límites de red si los necesitas.
 - El binario `sen` no necesita runtime; los binarios publicados son estáticos donde la plataforma lo permite.
 
@@ -158,7 +158,7 @@ Configura el chequeo en el proveedor o en el proxy. No ejecutes trabajo costoso 
 
 Dos estrategias:
 
-1. **Long polling** (ejemplo `examples/telegram-bot.sen`): no necesita dominio ni certificado; el proceso consulta `getUpdates`. El timeout de `curl` debe superar el tiempo de espera de Telegram: con `getUpdates?timeout=30`, usa `{timeout: 45}`. Si ambos valen 30, la petición se corta justo antes de que llegue la respuesta.
+1. **Long polling** (ejemplo `examples/telegram-bot.sen`): no necesita dominio ni certificado; el proceso consulta `getUpdates`. El `timeout` total de la petición debe superar el tiempo de espera de Telegram: con `getUpdates?timeout=30`, usa `{timeout: 45}`. Si ambos valen 30, la petición se corta justo antes de que llegue la respuesta.
 2. **Webhook**: expón una ruta con `web.serve` y registra la URL con `setWebhook`.
 
 ```senion
@@ -239,7 +239,7 @@ RUN cargo build --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git \
+    && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/sen /usr/local/bin/sen
 WORKDIR /app
@@ -250,7 +250,7 @@ EXPOSE 8080
 CMD ["sen", "run", "main.sen"]
 ```
 
-`cargo build` necesita un compilador de C para `mimalloc`; la imagen `rust:1` ya lo incluye. El binario musl también funciona en `alpine`: usa `build-base` en la etapa de compilación y añade `curl` y `ca-certificates` solo si el programa usa `http.*` (`fetch` y `ws` traen sus propias raíces TLS):
+`cargo build` necesita un compilador de C para `mimalloc`; la imagen `rust:1` ya lo incluye. El binario musl también funciona en `alpine`: usa `build-base` en la etapa de compilación. `http.*`, `fetch.*` y `ws.*` traen TLS y raíces propias, así que no hace falta instalar `curl` ni `ca-certificates` en la imagen final (añade `git` solo si usas `sen add`/`sen install`):
 
 ```dockerfile
 FROM rust:1-alpine AS build
@@ -260,7 +260,6 @@ COPY . .
 RUN cargo build --release
 
 FROM alpine:3.20
-RUN apk add --no-cache curl ca-certificates
 COPY --from=build /src/target/release/sen /usr/local/bin/sen
 WORKDIR /app
 COPY app/ /app/

@@ -2,6 +2,27 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.10] — 2026-12-23
+
+Décima beta pública. `http.*` deja de depender de `curl` y pasa a usar un cliente HTTP/1.1 nativo compartido con `fetch.*`; la CLI (`sen search`, `sen upgrade`) también usa ese cliente.
+
+### Añadido
+
+- **Motor HTTP nativo (`src/http_client.rs`):** sockets TCP propios y TLS con `rustls`/RustCrypto, sin procesos externos ni archivos temporales con credenciales. Soporta `http://` y `https://`; métodos `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` y métodos arbitrarios con `request`; redirecciones (`303` y `301/302` sobre `POST` pasan a `GET`; `307/308` conservan método y cuerpo; credenciales eliminadas al cambiar de origen); `Content-Length` y `Transfer-Encoding: chunked` con extensiones y trailers; respuestas `1xx` intermedias; autenticación básica desde `usuario:clave@host`; proxies `http://` y `https://` (forma absoluta y túnel `CONNECT`) con `Proxy-Authorization`; `NO_PROXY` con dominios, puertos, sufijos y `*`.
+- **TLS configurable:** `tls: {ca_cert, client_cert, client_key}` para CA propia y autenticación mutua (mTLS) en `http.*` y `fetch.*`.
+- **Tipos de solicitud completos en ambas APIs:** `request` con `body`, `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `get_json`, `post_json`, `put_json`, `patch_json`, `delete_json`, `get_bytes`, `post_bytes`, `put_bytes`, `patch_bytes`, `post_form`, `post_multipart` y `download`.
+- **Multipart en streaming:** `post_multipart` acepta `data` en memoria o `path` y envía archivos por bloques sin cargarlos en la VM; `Content-Length` se calcula a partir del tamaño en disco y se eliminó el límite rígido de 64 MB.
+- **Descargas en streaming:** `download` escribe respuestas `Content-Length`, `chunked` o hasta cierre directamente al archivo, sigue redirecciones y borra el archivo parcial si falla. `fetch.download` y `fetch.post_multipart` quedan disponibles con la misma API que `http.*`.
+- **CLI sin `curl`:** `sen search` y la descarga firmada de `sen upgrade` usan el cliente nativo; `sen doctor` muestra `http client native (rustls, no curl)` y ya no pide instalar `curl`.
+- **Pruebas:** `tools/test_http.py` ejecuta el cliente con `PATH` vacío y cubre todos los métodos y tipos de cuerpo, formularios, JSON, bytes, redirección `303/307`, autenticación básica, `query`, CA propia/TLS real, respuesta `chunked` con trailer, subida multipart de 3 MB desde archivo y descarga de 3 MB, además de mantener las pruebas de servidor. Pruebas unitarias nuevas en `src/http_client.rs`.
+
+### Cambiado
+
+- `http.*` mantiene la forma compatible `{status, ok, body, headers}` (con `error` en fallos de transporte); `fetch.*` conserva además `url`, `body_bytes`, `header_values` y `cookies`.
+- `timeout` es ahora un plazo total para ambos espacios (30 s por defecto, admite decimales) y `body` acepta texto o bytes.
+- Documentación actualizada: biblioteca, CLI, arquitectura, despliegue, instalación, paquetes, pruebas, README y ejemplos; ya no indican que `http.*` requiera `curl`.
+- Versión `1.0.0-beta.10` en `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, README y documentación.
+
 ## [1.0.0-beta.9] — 2026-12-23
 
 Novena beta pública. Añade salida con color, bibliotecas nativas de registro y utilidades, diagnósticos coloreados y resaltado de sintaxis para nano y Vim/Neovim.

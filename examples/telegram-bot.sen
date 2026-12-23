@@ -25,8 +25,8 @@ echo("Bot de Senion escuchando... (Ctrl+C para salir)")
 offset := 0
 
 while true do
-    # El timeout de curl (30 s por defecto) debe superar el long polling de
-    # Telegram; si no, la petición se corta justo antes de recibir respuesta.
+    # El timeout total de la petición (30 s por defecto) debe superar el long
+    # polling de Telegram; si no, la petición se corta antes de la respuesta.
     respuesta := http.get_json("{api}/getUpdates?timeout=30&offset={offset}", {timeout: 45})
     when respuesta.ok != true then
         echo("getUpdates falló: {respuesta}")

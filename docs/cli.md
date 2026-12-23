@@ -158,7 +158,7 @@ sen repl
 Sesión interactiva que conserva variables y funciones entre fragmentos:
 
 ```
-Senion 1.0.0-beta.9 REPL. :help for help, :quit to exit.
+Senion 1.0.0-beta.10 REPL. :help for help, :quit to exit.
 sen> x := 21
 sen> x * 2
 42
@@ -234,7 +234,7 @@ sen search telegram
 - `sen install` instala todas las dependencias del manifiesto; `--force` reinstala.
 - `sen list` marca cada dependencia con `ok` (instalada) o `miss` (falta).
 - `sen remove` quita la entrada y borra el directorio.
-- `sen search` consulta el topic `senion-package` en GitHub. Requiere `curl`.
+- `sen search` consulta el topic `senion-package` en GitHub usando el cliente HTTP nativo.
 - `sen add` e `sen install` requieren `git`.
 
 ## `sen syntax`
@@ -267,12 +267,12 @@ Comprueba:
 
 - versión y plataforma, arquitectura y familia;
 - ruta del ejecutable y directorio actual;
-- `git`, `curl` y shell;
+- `git`, el cliente HTTP nativo y shell;
 - escritura en el directorio temporal;
 - compilación y ejecución de `1 + 1` en la VM;
 - si el resaltado de sintaxis de nano y Vim está instalado en el usuario actual.
 
-Si falta `git` o `curl`, muestra una nota con la consecuencia. No falla por su ausencia.
+Si falta `git`, muestra una nota con la consecuencia. `http.*`, `fetch.*`, `ws.*`, `sen search` y `sen upgrade` no necesitan `curl` ni otros programas externos.
 
 ## `sen version`
 
@@ -282,7 +282,7 @@ sen -v
 ```
 
 ```
-sen 1.0.0-beta.9
+sen 1.0.0-beta.10
 ```
 
 ## `sen upgrade` y `sen uninstall`
@@ -317,10 +317,10 @@ Comprueba que `SHA256SUMS` está firmado con la clave Ed25519 de releases embebi
 | Variable | Uso |
 | --- | --- |
 | `SENION_PATH` | Directorios adicionales para resolver imports, separados por `:` (Unix) o `;` (Windows). |
-| `PATH` | Localiza `sen`, `git`, `curl` y procesos lanzados con `proc.*`. |
+| `PATH` | Localiza `sen`, `git` y procesos lanzados con `proc.*`. |
 | `HOME` / `USERPROFILE` | `os.home()`, `fs.home()` y el destino por defecto del instalador. |
 | `TMPDIR` / `TEMP` / `TMP` | Directorio temporal para las respuestas HTTP. |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Los respetan `curl` y `git`. |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY` | Los respetan `http.*`/`fetch.*`, `ws.*` (según corresponda) y `git`. |
 | `SENION_COLOR` | `always`, `never` o `auto`; controla el color de diagnósticos, `color` y `log`. |
 | `NO_COLOR` | Si no está vacía, desactiva el color salvo con `SENION_COLOR=always` o `CLICOLOR_FORCE`. |
 | `CLICOLOR`, `CLICOLOR_FORCE` | `CLICOLOR=0` desactiva; `CLICOLOR_FORCE` distinto de `0` fuerza. |

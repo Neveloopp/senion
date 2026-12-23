@@ -95,7 +95,7 @@ export TELEGRAM_TOKEN="123:ABC..."
 sen run examples/telegram-bot.sen
 ```
 
-Usa `getUpdates` con long polling y responde a `/start` y a texto. La petición pasa `{timeout: 45}` a `http.get_json`: el límite de `curl` debe ser mayor que el `timeout=30` de Telegram para que la conexión no se corte antes de recibir la respuesta. Para producción considera un webhook y un proxy con TLS; consulta [Despliegue](../docs/despliegue.md).
+Usa `getUpdates` con long polling y responde a `/start` y a texto. La petición pasa `{timeout: 45}` a `http.get_json`: el plazo total de la petición debe ser mayor que el `timeout=30` de Telegram para que la conexión no se corte antes de recibir la respuesta. Para producción considera un webhook y un proxy con TLS; consulta [Despliegue](../docs/despliegue.md).
 
 ### Discord
 
@@ -128,7 +128,7 @@ sen run examples/imports/main.sen
 ## Notas
 
 - Los ejemplos no dependen de paquetes externos; usan solo la biblioteca estándar.
-- `http.*` requiere `curl`; los bots y la instalación de paquetes requieren red.
+- `http.*` y `fetch.*` son nativos y no requieren `curl`; los bots y la instalación de paquetes requieren red (`sen add` además requiere `git`).
 - Los archivos temporales se crean en `fs.temp_dir()` y se eliminan al terminar o se sobrescriben en la siguiente ejecución.
 - Puedes copiar cualquier ejemplo como punto de partida de tu proyecto (`sen init`).
 

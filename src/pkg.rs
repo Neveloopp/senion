@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use crate::json;
 use crate::value::{Map, Value};
@@ -588,26 +589,19 @@ pub fn search(query: &str) -> Result<(), String> {
     let url = format!(
         "https://api.github.com/search/repositories?q={encoded}+topic:senion-package&sort=stars&order=desc&per_page=10"
     );
-    let output = Command::new("curl")
-        .arg("--silent")
-        .arg("--show-error")
-        .arg("--location")
-        .arg("--max-time")
-        .arg("20")
-        .arg("--header")
-        .arg("Accept: application/vnd.github+json")
-        .arg("--user-agent")
-        .arg(format!("senion/{}", crate::VERSION))
-        .arg(&url)
-        .output()
-        .map_err(|error| format!("could not run curl: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "GitHub search failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
+    let headers = vec![
+        (
+            "Accept".to_string(),
+            "application/vnd.github+json".to_string(),
+        ),
+        (
+            "User-Agent".to_string(),
+            format!("senion/{}", crate::VERSION),
+        ),
+    ];
+    let response = crate::http_client::get_text(&url, &headers, Duration::from_secs(20))
+        .map_err(|error| format!("GitHub search failed: {error}"))?;
+    let text = String::from_utf8_lossy(&response.body);
     let value = json::decode(&text).map_err(|error| format!("invalid GitHub response: {error}"))?;
     let Value::Map(root) = value else {
         return Err("invalid GitHub response".into());
@@ -615,6 +609,9 @@ pub fn search(query: &str) -> Result<(), String> {
     let root = root.borrow();
     if let Some(message) = root.get("message") {
         return Err(format!("GitHub: {}", message.to_text()));
+    }
+    if !(200..300).contains(&response.status) {
+        return Err(format!("GitHub search failed: HTTP {}", response.status));
     }
     let Some(Value::List(items)) = root.get("items") else {
         println!("No packages found.");

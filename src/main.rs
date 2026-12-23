@@ -4,6 +4,7 @@ use std::process::{Command, ExitCode};
 
 use senion::compiler;
 use senion::diag::SourceMap;
+use senion::http_client;
 use senion::lexer::Lexer;
 use senion::loader;
 use senion::parser;
@@ -865,11 +866,7 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
             .unwrap_or_else(|_| "<unknown>".into())
     );
     println!("  git              {}", tool_version("git", &["--version"]));
-    println!(
-        "  curl             {}",
-        tool_version("curl", &["--version"])
-    );
-    println!("  tls              rustls (native, no curl)");
+    println!("  http client      native (rustls, no curl)");
     #[cfg(windows)]
     println!("  shell            {}", tool_version("cmd", &["/C", "ver"]));
     #[cfg(not(windows))]
@@ -936,9 +933,6 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
     if which("git").is_none() {
         println!("\nNote: install git to use GitHub packages (sen add / sen install).");
     }
-    if which("curl").is_none() {
-        println!("\nNote: install curl to use http.*; `fetch` and `ws` work without it.");
-    }
     Ok(0)
 }
 fn release_repo() -> Result<String, String> {
@@ -965,32 +959,25 @@ fn release_base() -> Result<String, String> {
 }
 
 fn download(url: &str, dest: &Path) -> Result<(), String> {
-    let status = if which("curl").is_some() {
-        Command::new("curl")
-            .args([
-                "-fsSL",
-                "--retry",
-                "3",
-                "--connect-timeout",
-                "15",
-                url,
-                "-o",
-            ])
-            .arg(dest)
-            .status()
-    } else if which("wget").is_some() {
-        Command::new("wget")
-            .args(["-q", url, "-O"])
-            .arg(dest)
-            .status()
-    } else {
-        return Err("error: curl or wget is required to download a release".into());
-    };
-    match status {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(format!("error: could not download {url} ({status})")),
-        Err(error) => Err(format!("error: could not run the downloader: {error}")),
+    let headers = vec![("User-Agent".to_string(), format!("senion/{}", VERSION))];
+    let mut last_error = String::new();
+    for attempt in 0..3 {
+        match http_client::download_to_file(
+            url,
+            dest,
+            &headers,
+            std::time::Duration::from_secs(300),
+        ) {
+            Ok(_) => return Ok(()),
+            Err(error) => {
+                last_error = error;
+                if attempt < 2 {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            }
+        }
     }
+    Err(format!("error: could not download {url}: {last_error}"))
 }
 
 fn read_limited(path: &Path, limit: u64) -> Result<Vec<u8>, String> {

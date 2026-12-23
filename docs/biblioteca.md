@@ -488,26 +488,46 @@ Espacio `os`:
 | `os.version` | Versión de Senion. |
 | `os.separator` | Separador de rutas. |
 
-## HTTP cliente
+## HTTP cliente nativo (`http` y `fetch`)
 
-Requiere `curl` en `PATH`. HTTPS lo gestiona curl. Para no depender de `curl`, usa el cliente nativo [`fetch`](#http-nativo-fetch).
+`http.*` y `fetch.*` usan el mismo motor HTTP/1.1 **nativo**: abren el socket TCP, negocian TLS con `rustls` y el proveedor puro de RustCrypto, validan certificados con `webpki-roots` y no lanzan `curl` ni ningún otro proceso. Soportan `http://` y `https://`, todos los métodos HTTP estándar (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` y cualquier método válido con `request`), redirecciones, proxies, `Content-Length`, `Transfer-Encoding: chunked`, formularios, JSON, bytes, `multipart/form-data` y descargas en streaming.
 
 | Función | Descripción |
 | --- | --- |
-| `http.request(método, url, opciones?)` | Petición genérica. |
+| `http.request(método, url, opciones?)` | Petición genérica; acepta `body` en texto o `bytes`. |
 | `http.get(url, opciones?)` | GET. |
-| `http.post(url, cuerpo, opciones?)` | POST con cuerpo de texto. |
-| `http.put` / `http.patch` / `http.delete` | Otros métodos. |
+| `http.post(url, cuerpo, opciones?)` | POST; el cuerpo puede ser texto o `bytes`. |
+| `http.put` / `http.patch` / `http.delete` | PUT, PATCH (con cuerpo) y DELETE. |
+| `http.head` / `http.options` | HEAD y OPTIONS sin cuerpo. |
 | `http.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
-| `http.post_json(url, valor, opciones?)` | Serializa el valor, añade `content-type: application/json` y parsea la respuesta. |
+| `http.post_json` / `http.put_json` / `http.patch_json` | Serializan el valor, añaden `content-type: application/json` si falta y parsean la respuesta. |
+| `http.delete_json(url, opciones?)` | DELETE y parsea la respuesta JSON. |
 | `http.get_bytes(url, opciones?)` | GET; devuelve `body` como `bytes`, sin decodificar UTF-8. |
-| `http.post_bytes(url, bytes, opciones?)` | POST binario; añade `application/octet-stream` si no se indica otro tipo y devuelve `body` como `bytes`. |
+| `http.post_bytes` / `http.put_bytes` / `http.patch_bytes` | Envían un cuerpo binario; añaden `application/octet-stream` si falta y devuelven `body` como `bytes`. |
 | `http.download(url, ruta, opciones?)` | Descarga por streaming directamente a un archivo; devuelve `{status, ok, path, size, headers}`. |
 | `http.post_multipart(url, campos, archivos?, opciones?)` | POST `multipart/form-data` y respuesta de texto. |
+| `http.post_form(url, campos, opciones?)` | POST `application/x-www-form-urlencoded` a partir de un mapa. |
 
-Opciones: `{headers: {}, query: {}, timeout: segundos, body: "..."}`. `body` también acepta `bytes` y se ignora en las funciones que reciben cuerpo explícito. `timeout` es el límite de `curl` (30 segundos por defecto), no el tiempo de espera del servidor remoto. En long polling, usa un valor mayor que el `timeout` de la URL; por ejemplo, `getUpdates?timeout=30` con `{timeout: 45}`.
+`fetch.*` expone exactamente las mismas funciones con los mismos argumentos (`fetch.get`, `fetch.post_multipart`, `fetch.download`, `fetch.put_json`, etc.). Además de los campos de `http.*`, sus respuestas incluyen `body_bytes` (cuerpo original), `url` (URL final tras redirecciones), `header_values` (todas las apariciones de cada cabecera, en orden) y `cookies` (valores de `Set-Cookie`, en orden).
 
-En `post_multipart`, `campos` es un mapa de valores de texto. Cada entrada de `archivos` puede ser directamente `bytes` (el nombre de archivo será el nombre del campo) o un mapa `{filename, content_type?, data}` / `{filename?, content_type?, path}`. Usa `nil` como tercer argumento si necesitas pasar opciones sin archivos. El cuerpo multipart tiene un límite de 64 MB. `http.download` deja que curl escriba el archivo por bloques, sin cargar la descarga completa en un valor de la VM.
+### Opciones
+
+`{headers: {}, query: {}, timeout: segundos, proxy: ..., tls: ..., body: "..."}`
+
+- `headers` es un mapa de cabeceras; se validan nombres y valores (sin CR/LF) antes de abrir el socket. `Content-Type` se añade por defecto según la función si no lo indicas. `Host`, `Content-Length`, `Transfer-Encoding` y `Connection` los controla el cliente.
+- `query` añade pares a la query string con codificación porcentual.
+- `body` acepta texto o `bytes` y se usa en `request` y en las funciones sin cuerpo explícito; en las que reciben cuerpo como argumento, ese argumento tiene prioridad.
+- `timeout` (30 segundos por defecto) es un **plazo total**: cubre conexión, DNS, TLS, envío, lectura y todas las redirecciones. Acepta enteros o decimales no negativos hasta 86 400 s. En long polling, usa un valor mayor que el `timeout` de la URL; por ejemplo, `getUpdates?timeout=30` con `{timeout: 45}`. Para descargas grandes conviene aumentarlo.
+- `proxy` acepta `http://host:puerto` o `https://host:puerto`; `nil` o `""` lo desactivan. Sin esa opción se usan `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` y `NO_PROXY` del entorno (incluye dominios, puertos, `*` y sufijos). Para `http` se envía la petición en forma absoluta; para `https` se abre un túnel `CONNECT`. Si la URL del proxy incluye `usuario:clave`, se añade `Proxy-Authorization: Basic`; también puedes pasar `Proxy-Authorization` en `headers`.
+- `tls` permite `{ca_cert: "ruta.pem", client_cert: "ruta.pem", client_key: "ruta.pem"}`. `ca_cert` añade autoridades de confianza en PEM (además de las raíces públicas); `client_cert` y `client_key` habilitan autenticación mutua (mTLS) y deben ir juntos.
+
+### Comportamiento y respuestas
+
+- Se siguen hasta 5 redirecciones. `303` (y `301/302` sobre `POST`) pasan a `GET` sin cuerpo; `307/308` conservan método y cuerpo. **Las credenciales** (`authorization`, `cookie`) **se eliminan al cambiar de origen**.
+- Una URL con `usuario:clave@host` genera automáticamente `Authorization: Basic` si no pasas otra cabecera y se elimina de la URL de la petición y de la respuesta.
+- El cuerpo de las respuestas en memoria se limita a 64 MB. Se admiten `Content-Length` y `Transfer-Encoding: chunked` (con extensiones y trailers); las respuestas `HEAD`, `204`, `205` y `304` no leen cuerpo. No se solicitan respuestas comprimidas (`Accept-Encoding` no se envía), así que los servidores devuelven la representación identity.
+- `post_multipart`: `campos` es un mapa de valores de texto. Cada entrada de `archivos` puede ser directamente `bytes`/texto (el nombre de archivo será el nombre del campo) o un mapa `{filename, content_type?, data}` / `{filename?, content_type?, path}`. Con `path`, el archivo se abre y se envía por bloques sin cargarlo en memoria, y el `Content-Length` se calcula a partir de su tamaño. Usa `nil` como tercer argumento si necesitas pasar opciones sin archivos.
+- `download` escribe la respuesta por bloques directamente al archivo (sin cargar la descarga completa en la VM) y sigue redirecciones. Si falla antes de terminar, elimina el archivo parcial. Acepta respuestas `Content-Length`, `chunked` o hasta cierre de conexión.
 
 Respuesta de `http.get/post/...`:
 
@@ -520,13 +540,13 @@ Respuesta de `http.get/post/...`:
 }
 ```
 
-Si curl falla antes de obtener respuesta: `{status: 0, ok: false, body: "", error: "..."}`. `get_json` y `post_json` devuelven directamente el valor JSON. Si hay un fallo de red o el cuerpo no es JSON, el error incluye el estado HTTP, la causa y un fragmento del cuerpo:
+En `http.get_bytes`/`post_bytes`/`put_bytes`/`patch_bytes`, `body` es `bytes`. En `fetch.*`, `body_bytes` siempre es `bytes`; `body` es texto (o `bytes` en las variantes de bytes). Si el cuerpo supera 8 MiB, `fetch` deja `body` vacío para evitar duplicar la memoria y conserva el contenido completo en `body_bytes`.
 
-```
+Si hay un fallo de red, DNS, TLS o de plazo antes de obtener respuesta: `{status: 0, ok: false, error: "...", headers: {}}` (y `body: ""` en `http.*`, `body_bytes: bytes()` en `fetch.*`). Las respuestas HTTP 4xx/5xx no son errores de transporte: devuelven su `status`, `ok: false`, cabeceras y cuerpo. `get_json`, `post_json`, etc. devuelven directamente el valor JSON; si el cuerpo no es JSON o está vacío, el error incluye el estado HTTP, la causa y un fragmento:
+
+```text
 http.get_json: HTTP 502 returned invalid JSON (unexpected character); body: <html>...
 ```
-
-La URL y las cabeceras no se pasan como argumentos de `curl`: van en un archivo de configuración privado (`0600`), así que los tokens no aparecen en `ps`.
 
 ```senion
 respuesta := http.get("https://api.github.com/repos/Neveloopp/senion", {
@@ -540,41 +560,16 @@ when respuesta.ok then
 end
 ```
 
-## HTTP nativo (`fetch`)
-
-Cliente HTTP/1.1 sin procesos externos: abre el socket, negocia TLS con `rustls` y el proveedor puro de RustCrypto, y valida los certificados con las raíces de `webpki-roots`. La respuesta tiene la misma forma que `http.*` y añade `body_bytes` (cuerpo original) y `url` (URL final tras redirecciones).
-
-| Función | Descripción |
-| --- | --- |
-| `fetch.request(método, url, opciones?)` | Petición genérica. |
-| `fetch.get(url, opciones?)` / `fetch.delete` / `fetch.head` | Métodos sin cuerpo. |
-| `fetch.post(url, cuerpo, opciones?)` | POST; el cuerpo puede ser texto o bytes. |
-| `fetch.put` / `fetch.patch` | Igual que `post` con otro método. |
-| `fetch.get_json(url, opciones?)` | GET y parsea la respuesta JSON. |
-| `fetch.post_json(url, valor, opciones?)` | POST JSON y parsea la respuesta. |
-
-Opciones: `{headers: {}, query: {}, timeout: segundos, proxy: "http://host:puerto"}`.
-
-- `timeout` (30 s por defecto) es un **plazo total**: cubre la conexión, la lectura, la escritura y todas las redirecciones. Al agotarse, devuelve `{status: 0, ok: false, error: "request deadline exceeded"}`.
-- Se siguen hasta 5 redirecciones; `303` y `302/301` sobre `POST` cambian a `GET`. **Las credenciales** (`authorization`, `cookie`, `proxy-authorization`) **se eliminan al cambiar de origen**.
-- Los nombres y valores de cabecera se validan: un nombre vacío, con espacios, `:` o controles, o un valor con CR/LF, produce un error antes de abrir el socket.
-- `proxy` acepta `http://host:puerto`; `nil` o `""` lo desactivan. Sin esa opción se usan `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` (y `NO_PROXY`) del entorno. Para `http` se envía la petición en forma absoluta; para `https` se abre un túnel `CONNECT`. Solo se admiten proxies `http://`.
-- El cuerpo de la respuesta se limita a 64 MB y se admiten `Content-Length` y `Transfer-Encoding: chunked`. A partir de 8 MiB, `body` queda vacío y el contenido completo está solo en `body_bytes` (evita duplicar el pico de memoria).
-- La respuesta incluye `headers` (último valor de cada nombre, en minúsculas), `header_values` (todas las apariciones de cada nombre, en orden) y `cookies` (los valores de `Set-Cookie`, en orden). Usa `header_values` o `cookies` cuando una cabecera se repita, como en `Set-Cookie`.
-
 ```senion
-respuesta := fetch.get("https://api.github.com/zen", {
-    headers: {Accept: "text/plain"},
-    timeout: 15
-})
-assert(type_of(respuesta.body_bytes) == "bytes")
-
-when respuesta.ok then
-    echo(respuesta.body)
-end
+# Subida multipart desde archivo sin cargarlo en memoria y descarga en streaming.
+subida := http.post_multipart("https://api.telegram.org/botTOKEN/sendDocument",
+    {chat_id: "123"},
+    {document: {filename: "informe.pdf", content_type: "application/pdf", path: "/tmp/informe.pdf"}},
+    {timeout: 120})
+archivo := http.download("https://api.telegram.org/file/botTOKEN/fotos/foto.jpg",
+    "/tmp/foto.jpg", {timeout: 120})
+echo("Subida: {subida.ok}, descarga: {archivo.ok}")
 ```
-
-Si la conexión, el DNS o el TLS fallan antes de obtener respuesta, devuelve `{status: 0, ok: false, error: "..."}` en lugar de lanzar una excepción.
 
 ## WebSocket (`ws`)
 
@@ -805,7 +800,7 @@ Implementa SemVer 2.0 con rangos al estilo npm. La metadata de build se conserva
 | `semver.compare(a, b)` | `-1`, `0` o `1` siguiendo el orden SemVer (un prerelease es menor que su versión estable). |
 | `semver.satisfies(version, rango)` | Evalúa requisitos: exactos, `>=`, `>`, `<=`, `<`, `!=`, `^`, `~`, `~>`, comodines `x`/`*`, rangos con guion `1.2 - 1.4`, uniones `||` y comparadores separados por espacios o comas. |
 | `semver.sort(lista)` | Ordena textos de versión y conserva el texto original. |
-| `semver.bump(version, parte)` | Sube `major`, `minor`, `patch` o `release`/`stable` (quita prerelease y build). `patch` sobre un prerelease solo lo libera (`1.0.0-beta.9` → `1.0.0`). |
+| `semver.bump(version, parte)` | Sube `major`, `minor`, `patch` o `release`/`stable` (quita prerelease y build). `patch` sobre un prerelease solo lo libera (`1.0.0-beta.10` → `1.0.0`). |
 
 ```senion
 assert(semver.valid("1.2.3-beta.1"))
@@ -868,7 +863,7 @@ assert(resumen.variance == 1.25)
 - Los floats son de 64 bits; `int()` rechaza NaN e infinito.
 - La profundidad máxima de llamadas es de 2000 marcos.
 - El servidor es HTTP/1.1 con keep-alive y TLS opcional; no soporta HTTP/2 ni WebSockets de servidor. Las respuestas se materializan antes de escribirse, sin streaming chunked.
-- `http.*` y `sen add` dependen de programas externos (`curl`, `git`); `fetch` y `ws` son nativos y no necesitan ninguno.
+- `sen add` y `sen install` dependen de `git`; `http.*`, `fetch.*`, `ws.*` y `sen search` son nativos y no necesitan `curl` ni otros programas.
 - `fetch` no negocia compresión (`Accept-Encoding`); si el servidor comprime igualmente, el cuerpo llega tal cual.
 - `ws.recv` es bloqueante y devuelve `nil` al vencer el `timeout` de la conexión.
 - Los mapas ordenan sus claves; no conservan el orden de inserción.

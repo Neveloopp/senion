@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Local end-to-end smoke test for binary HTTP and multipart forms."""
 
+import hashlib
+import os
 import pathlib
 import socket
+import socketserver
 import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 SERVER = r'''
@@ -19,6 +23,27 @@ handler := fn(req)
     end
     when req.path == "/echo" then
         return web.bytes(req.body_bytes)
+    end
+    when req.path == "/method" then
+        return web.json({method: req.method})
+    end
+    when req.path == "/auth" then
+        return web.json({auth: req.headers.authorization ?? ""})
+    end
+    when req.path == "/query" then
+        return web.json(req.query)
+    end
+    when req.path == "/redirect307" then
+        return web.redirect("/echo", 307)
+    end
+    when req.path == "/redirect303" then
+        return web.redirect("/method", 303)
+    end
+    when req.path == "/form" then
+        return web.json({
+            cuerpo: req.body,
+            tipo: get(req.headers, "content-type", "")
+        })
     end
     when req.path == "/json" then
         return web.json({saludo: "hola", n: 42})
@@ -38,6 +63,24 @@ end
 web.serve(@PORT@, handler, {host: "127.0.0.1", log: false, max_body: 1024})
 '''
 
+BIG_SERVER = r'''
+handler := fn(req)
+    when req.path == "/big" then
+        return web.bytes(bytes([0, 1, 2, 255]) * 750000)
+    end
+    when req.path == "/upload" then
+        file := req.files.archivo ?? {}
+        return web.json({
+            size: file.size ?? 0,
+            filename: file.filename ?? "",
+            sha256: crypto.sha256(file.data ?? bytes())
+        })
+    end
+    return web.not_found()
+end
+web.serve(@PORT@, handler, {host: "127.0.0.1", log: false, max_body: 8 * 1024 * 1024})
+'''
+
 COMPOSED = r'''
 files := web.static("@ROOT@")
 web.serve(@PORT@, fn(req)
@@ -50,6 +93,7 @@ end, {host: "127.0.0.1", log: false})
 
 CLIENT = r'''
 url := "http://127.0.0.1:@PORT@"
+big := "http://127.0.0.1:@BIG_PORT@"
 r := http.get_bytes(url + "/bytes")
 assert(r.ok)
 assert(type_of(r.body) == "bytes")
@@ -59,6 +103,49 @@ sent := bytes([0, 128, 255, 65])
 echoed := http.post_bytes(url + "/echo", sent)
 assert(echoed.ok)
 assert(echoed.body == sent)
+
+# Todos los métodos y tipos de cuerpo, sin curl en PATH.
+assert(http.put(url + "/echo", "put").body == "put")
+assert(http.patch(url + "/echo", "patch").body == "patch")
+assert(json.decode(http.delete(url + "/method").body).method == "DELETE")
+assert(http.head(url + "/json").body == "")
+assert(http.head(url + "/json").headers["content-type"] != nil)
+assert(json.decode(http.options(url + "/method").body).method == "OPTIONS")
+assert(http.put_json(url + "/echo", {a: 1}).a == 1)
+assert(http.patch_json(url + "/echo", [1, 2]) == [1, 2])
+assert(http.delete_json(url + "/json").saludo == "hola")
+
+generic := fetch.request("PUT", url + "/echo", {body: "generico", headers: {"content-type": "text/plain"}})
+assert(generic.ok and generic.body == "generico")
+assert(fetch.put(url + "/echo", "fput").body == "fput")
+assert(fetch.patch(url + "/echo", "fpatch").body == "fpatch")
+assert(json.decode(fetch.options(url + "/method").body).method == "OPTIONS")
+assert(fetch.put_json(url + "/echo", {b: 2}).b == 2)
+assert(fetch.patch_json(url + "/echo", {c: 3}).c == 3)
+assert(fetch.delete_json(url + "/json").n == 42)
+fb := fetch.get_bytes(url + "/bytes")
+assert(type_of(fb.body) == "bytes" and bin.to_hex(fb.body) == "00ff0a")
+assert(fetch.post_bytes(url + "/echo", sent).body == sent)
+assert(fetch.put_bytes(url + "/echo", sent).body == sent)
+assert(fetch.patch_bytes(url + "/echo", sent).body == sent)
+
+query := json.decode(http.get(url + "/query", {query: {q: "hola mundo", n: 2}}).body)
+assert(query.q == "hola mundo" and query.n == "2")
+
+form := json.decode(http.post_form(url + "/form", {nombre: "Ana"}).body)
+assert(form.cuerpo == "nombre=Ana" and contains(form.tipo, "application/x-www-form-urlencoded"))
+fform := json.decode(fetch.post_form(url + "/form", {nombre: "Luis"}).body)
+assert(fform.cuerpo == "nombre=Luis")
+
+auth := http.get("http://usuario:clave@127.0.0.1:@PORT@/auth")
+header := json.decode(auth.body).auth
+assert(header == "Basic " + crypto.base64_encode("usuario:clave"))
+assert(not contains(show(auth), "usuario:clave"))
+
+r307 := fetch.post(url + "/redirect307", "cuerpo")
+assert(r307.ok and r307.body == "cuerpo" and r307.url == url + "/echo")
+r303 := fetch.post(url + "/redirect303", "x")
+assert(json.decode(r303.body).method == "GET")
 
 ruta := path.join(fs.temp_dir(), "senion-download-" + rand.token(8) + ".bin")
 dl := http.download(url + "/large", ruta)
@@ -79,10 +166,54 @@ assert(parsed.filename == "saludo.bin")
 assert(parsed.size == 3)
 assert(parsed.hex == "0001ff")
 
+fmp := fetch.post_multipart(url + "/upload", {nombre: "Eva"}, {
+    archivo: {filename: "nota.txt", content_type: "text/plain", data: "hola"}
+})
+assert(fmp.ok)
+fparsed := json.decode(fmp.body)
+assert(fparsed.nombre == "Eva" and fparsed.content_type == "text/plain" and fparsed.size == 4)
+
 static := http.get_bytes("http://127.0.0.1:@STATIC_PORT@/x.bin")
 assert(static.ok)
 assert(static.body == bytes([0, 1, 255, 16]))
 assert(static.headers["content-type"] == "application/octet-stream")
+
+# Descarga y subida grandes en streaming, sin cargar el cuerpo en la VM.
+ruta_big := path.join(fs.temp_dir(), "senion-big-" + rand.token(8) + ".bin")
+dl_big := http.download(big + "/big", ruta_big, {timeout: 60})
+assert(dl_big.ok and dl_big.size == 3000000)
+raw := fs.read_bytes(ruta_big)
+assert(len(raw) == 3000000 and raw[0] == 0 and raw[2999999] == 255)
+fs.remove(ruta_big)
+
+up_big := http.post_multipart(big + "/upload", {}, {
+    archivo: {filename: "grande.bin", content_type: "application/octet-stream", path: "@BIGFILE@"}
+}, {timeout: 60})
+assert(up_big.ok)
+big_parsed := json.decode(up_big.body)
+assert(big_parsed.size == 3000000)
+assert(big_parsed.filename == "grande.bin")
+assert(big_parsed.sha256 == "@BIG_HASH@")
+
+# Respuesta chunked con trailer, tanto en buffer como en descarga.
+chunk := "http://127.0.0.1:@CHUNK_PORT@/chunked"
+chunked := http.get_bytes(chunk)
+assert(chunked.ok and chunked.body == bytes("hola mundo"))
+assert(fetch.get(chunk).body == "hola mundo")
+ruta_chunk := path.join(fs.temp_dir(), "senion-chunk-" + rand.token(8) + ".bin")
+dl_chunk := http.download(chunk, ruta_chunk)
+assert(dl_chunk.ok and dl_chunk.size == 10)
+assert(fs.read_text(ruta_chunk) == "hola mundo")
+fs.remove(ruta_chunk)
+
+# HTTPS real contra el servidor local con CA propia.
+secure := "https://127.0.0.1:@TLS_PORT@/secure"
+trusted := fetch.get(secure, {tls: {ca_cert: "@CA@"}})
+assert(trusted.ok and json.decode(trusted.body).seguro == true)
+trusted_http := http.get_json(secure, {tls: {ca_cert: "@CA@"}})
+assert(trusted_http.seguro == true)
+untrusted := fetch.get(secure)
+assert(untrusted.ok == false and untrusted.status == 0)
 
 fr := fetch.get(url + "/bytes")
 assert(fr.ok)
@@ -168,6 +299,32 @@ def read_http_response(file):
     return status, headers, body
 
 
+class ChunkedHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        data = b""
+        self.request.settimeout(5)
+        while b"\r\n\r\n" not in data:
+            chunk = self.request.recv(4096)
+            if not chunk:
+                return
+            data += chunk
+        body = (
+            b"HTTP/1.1 200 OK\r\n"
+            b"Content-Type: text/plain\r\n"
+            b"Transfer-Encoding: chunked\r\n"
+            b"Connection: close\r\n\r\n"
+            b"5;ext=1\r\nhola \r\n"
+            b"5\r\nmundo\r\n"
+            b"0\r\nX-Trailer: yes\r\n\r\n"
+        )
+        self.request.sendall(body)
+
+
+class ChunkedServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def check_keep_alive(port):
     with socket.create_connection(("127.0.0.1", port), timeout=15) as sock:
         file = sock.makefile("rb")
@@ -222,9 +379,19 @@ def main():
     static_port = free_port()
     composed_port = free_port()
     tls_port = free_port()
+    big_port = free_port()
+    chunk_port = free_port()
+    chunk_server = ChunkedServer(("127.0.0.1", chunk_port), ChunkedHandler)
+    chunk_thread = threading.Thread(target=chunk_server.serve_forever, daemon=True)
+    chunk_thread.start()
     with tempfile.TemporaryDirectory(prefix="senion-http-") as temp:
         root = pathlib.Path(temp)
         (root / "x.bin").write_bytes(bytes([0, 1, 255, 16]))
+        big_file = root / "grande.bin"
+        pattern = bytes(range(256)) * 4096  # 1 MiB repeated 3 times below
+        big_bytes = pattern * 3
+        big_file.write_bytes(big_bytes[:3000000])
+        big_hash = hashlib.sha256(big_bytes[:3000000]).hexdigest()
         outside = root.parent / "senion-outside.txt"
         outside.write_text("secret")
         has_symlink = False
@@ -234,18 +401,49 @@ def main():
         except OSError:
             pass
         (root / "server.sen").write_text(SERVER.replace("@PORT@", str(port)))
+        (root / "big.sen").write_text(BIG_SERVER.replace("@PORT@", str(big_port)))
         (root / "static.sen").write_text(
             f'web.serve_static({static_port}, "{root}", '
             '{host: "127.0.0.1", log: false})\n'
         )
         (root / "client.sen").write_text(
-            CLIENT.replace("@PORT@", str(port)).replace("@STATIC_PORT@", str(static_port))
+            CLIENT.replace("@PORT@", str(port))
+            .replace("@STATIC_PORT@", str(static_port))
+            .replace("@BIG_PORT@", str(big_port))
+            .replace("@CHUNK_PORT@", str(chunk_port))
+            .replace("@TLS_PORT@", str(tls_port))
+            .replace("@CA@", str(root / "ca.pem"))
+            .replace("@BIGFILE@", str(big_file))
+            .replace("@BIG_HASH@", big_hash)
         )
         subprocess.run(
             [
                 "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                "-keyout", str(root / "key.pem"), "-out", str(root / "cert.pem"),
-                "-days", "1", "-subj", "/CN=localhost",
+                "-keyout", str(root / "ca.key"), "-out", str(root / "ca.pem"),
+                "-days", "1", "-subj", "/CN=SenionTestCA",
+                "-addext", "basicConstraints=critical,CA:TRUE",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "openssl", "req", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", str(root / "key.pem"), "-out", str(root / "server.csr"),
+                "-subj", "/CN=localhost",
+            ],
+            check=True,
+            capture_output=True,
+        )
+        (root / "ext.cnf").write_text(
+            "subjectAltName=DNS:localhost,IP:127.0.0.1\nextendedKeyUsage=serverAuth\n"
+        )
+        subprocess.run(
+            [
+                "openssl", "x509", "-req", "-in", str(root / "server.csr"),
+                "-CA", str(root / "ca.pem"), "-CAkey", str(root / "ca.key"),
+                "-CAcreateserial", "-out", str(root / "cert.pem"), "-days", "1",
+                "-extfile", str(root / "ext.cnf"),
             ],
             check=True,
             capture_output=True,
@@ -260,6 +458,12 @@ def main():
         )
         server = subprocess.Popen(
             [sen, str(root / "server.sen")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        big_server = subprocess.Popen(
+            [sen, str(root / "big.sen")],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -284,6 +488,7 @@ def main():
         )
         try:
             wait_ready(server, port)
+            wait_ready(big_server, big_port)
             wait_ready(static, static_port)
             wait_ready(composed, composed_port)
             wait_ready(tls_server, tls_port)
@@ -329,7 +534,8 @@ def main():
                 [sen, str(root / "client.sen")],
                 capture_output=True,
                 text=True,
-                timeout=30,
+                timeout=120,
+                env={**os.environ, "PATH": ""},
             )
             if result.returncode:
                 sys.stdout.write(result.stdout)
@@ -367,10 +573,12 @@ def main():
             assert data.startswith(b"HTTP/1.1 200") and b"seguro" in data
         finally:
             stop(server)
+            stop(big_server)
             stop(static)
             stop(composed)
             stop(tls_server)
-    print("HTTP binario, multipart, keep-alive y TLS: ok")
+            chunk_server.shutdown()
+    print("HTTP nativo (sin curl), métodos, multipart, streaming, chunked, CA y TLS: ok")
 
 
 if __name__ == "__main__":

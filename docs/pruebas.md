@@ -172,7 +172,7 @@ end)
 
 ## Pruebas de red
 
-El cliente HTTP depende de `curl` y de la red; para pruebas unitarias conviene evitar servicios externos. Si necesitas una prueba de integración, comprueba el estado y no el contenido exacto:
+El cliente HTTP es nativo y no depende de `curl`, pero sí de la red; para pruebas unitarias conviene evitar servicios externos. Si necesitas una prueba de integración, comprueba el estado y no el contenido exacto:
 
 ```senion
 test("GitHub responde", fn()
@@ -184,7 +184,7 @@ test("GitHub responde", fn()
 end)
 ```
 
-Para probar un servidor web, lanza `web.serve` en un proceso aparte o en una tarea con `tasks.spawn`, y consulta con `curl` o `http.get` desde otro proceso o tarea. El servidor acepta y lee conexiones en hilos de trabajo, pero el handler se ejecuta en el hilo de su VM. `tools/test_tasks.py` comprueba además un cliente WebSocket y `web.serve` avanzando a la vez con un canal entre ambos.
+Para probar un servidor web, lanza `web.serve` en un proceso aparte o en una tarea con `tasks.spawn`, y consulta con `http.get`/`fetch.get` desde otro proceso o tarea (o con `curl` como herramienta externa). El servidor acepta y lee conexiones en hilos de trabajo, pero el handler se ejecuta en el hilo de su VM. `tools/test_tasks.py` comprueba además un cliente WebSocket y `web.serve` avanzando a la vez con un canal entre ambos.
 
 ## Pruebas del compilador y la VM
 

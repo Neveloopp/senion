@@ -190,7 +190,7 @@ La búsqueda consulta la API de GitHub:
 https://api.github.com/search/repositories?q=<consulta>+topic:senion-package&sort=stars
 ```
 
-Muestra hasta diez resultados con nombre, estrellas, descripción y la orden `sen add` lista para copiar. Requiere `curl` y conexión a `api.github.com`. GitHub limita las peticiones anónimas; si recibes un error 403, espera unos minutos o usa un token mediante la configuración de `curl`.
+Muestra hasta diez resultados con nombre, estrellas, descripción y la orden `sen add` lista para copiar. Usa el cliente HTTP nativo del binario y requiere conexión a `api.github.com`. GitHub limita las peticiones anónimas; si recibes un error 403, espera unos minutos.
 
 ## El manifiesto `senion.json`
 
@@ -254,7 +254,7 @@ end
 | --- | --- |
 | `SENION_PATH` | Directorios adicionales de búsqueda para imports. |
 | `GIT_*`, credenciales de Git | Autenticación para repositorios privados. |
-| `HTTPS_PROXY` / `HTTP_PROXY` | Proxy para `git` y `curl`. |
+| `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` | Proxy para `git` y para el cliente HTTP nativo (`sen search`, `http.*`, `fetch.*`). |
 
 `sen add` construye una URL `https://github.com/owner/repo.git`; los repositorios privados funcionan si Git tiene credenciales configuradas (credential helper, token en `~/.git-credentials` o SSH con `insteadOf`). `sen search` solo indexa repositorios públicos.
 

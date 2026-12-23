@@ -7,7 +7,7 @@
 #
 # Los mensajes de `log` van a stderr; los datos de este ejemplo van a stdout.
 
-version := "1.0.0-beta.9"
+version := "1.0.0-beta.10"
 log.set_level(os.env("LOG_LEVEL", "info"))
 
 log.info("arranque", {version: version, usuario: os.env("USER", "invitado")})
@@ -23,7 +23,7 @@ log.info("muestra", {
     total: fmt.bytes(resumen.sum)
 })
 
-when semver.satisfies(version, "^1.0.0-beta.9") then
+when semver.satisfies(version, "^1.0.0-beta.10") then
     log.info("rango compatible", {version: version})
 otherwise
     log.warn("version fuera del rango esperado", {version: version})

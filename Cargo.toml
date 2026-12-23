@@ -1,6 +1,6 @@
 [package]
 name = "senion"
-version = "1.0.0-beta.9"
+version = "1.0.0-beta.10"
 edition = "2021"
 description = "Senion: a fast, pipeline-first language for bots, APIs and automation"
 authors = ["Senion contributors"]

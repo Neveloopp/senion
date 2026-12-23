@@ -49,7 +49,7 @@ En Windows instala en `%LOCALAPPDATA%\Programs\senion` y modifica el `PATH` del 
 | `SENION_FORCE_BUILD=1` | Compila con Cargo desde el árbol actual. |
 
 ```bash
-SENION_VERSION=1.0.0-beta.9 sh install.sh
+SENION_VERSION=1.0.0-beta.10 sh install.sh
 SENION_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 
@@ -129,7 +129,7 @@ sen doctor
 sen -e 'echo("hola")'
 ```
 
-`sen doctor` comprueba la plataforma, el ejecutable, el directorio de trabajo, `git`, `curl`, el shell, la escritura en el directorio temporal, una ejecución de prueba del compilador y la VM, y el estado del resaltado de sintaxis instalado.
+`sen doctor` comprueba la plataforma, el ejecutable, el directorio de trabajo, `git`, el shell, la escritura en el directorio temporal, una ejecución de prueba del compilador y la VM, el cliente HTTP nativo y el estado del resaltado de sintaxis instalado.
 
 ### Firma de releases
 
@@ -171,7 +171,7 @@ El instalador verifica la firma antes que el hash; si la firma no es válida, no
 | `SHA-256 mismatch` | La descarga se corrompió o el release no coincide. Vuelve a intentarlo y no ejecutes el archivo. |
 | `release signature is not valid` | `SHA256SUMS` o su firma fueron manipulados, o el release no corresponde a la clave publicada. No instales ese archivo. |
 | `sen add` falla con «could not run git» | Instala `git` y comprueba `git --version`. |
-| `http.*` devuelve `status: 0` | `curl` no está instalado, no hay red o el certificado TLS no es válido. El campo `error` contiene el detalle. |
+| `http.*` devuelve `status: 0` | No hay red o DNS, el plazo se agotó o el certificado TLS no es válido. El campo `error` contiene el detalle; `http.*` y `fetch.*` no usan `curl`. |
 | Termux no resuelve nombres | Asegúrate de usar el binario `android-aarch64`, no el de Linux musl. |
 | Windows no reconoce `sen` | Abre una terminal nueva para refrescar el `PATH` del usuario. |
 

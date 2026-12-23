@@ -10,6 +10,7 @@ pub mod bytecode;
 pub mod compiler;
 pub mod diag;
 pub mod fetch;
+pub mod http_client;
 pub mod json;
 pub mod lexer;
 pub mod loader;

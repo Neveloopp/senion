@@ -1,229 +1,194 @@
-//! Native HTTP/1.1 client with TLS.
+//! Native HTTP client bindings for `fetch.*` and `http.*`.
 //!
-//! Unlike `http.*`, this module does not shell out to `curl`: it opens the
-//! socket itself and speaks HTTP/1.1, negotiating TLS with `rustls`. The
-//! response shape mirrors `http.*` so the two can be swapped, and it exposes
-//! `body_bytes` for binary payloads.
+//! Both namespaces share the same socket/TLS engine from [`crate::http_client`]
+//! and never spawn `curl` or another process. The response shape of `http.*`
+//! stays compatible with earlier releases; `fetch.*` adds `body_bytes`,
+//! `header_values`, `cookies` and the final `url`.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::{Duration, Instant};
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Write};
+use std::path::PathBuf;
 
 use url::Url;
 
 use crate::builtins::helpers::{arity, namespace};
 use crate::builtins::Globals;
 use crate::diag::{RuntimeError, VResult};
+use crate::http_client::{
+    self, ProxySetting, RequestBody, RequestOptions, Response, TlsOptions, MAX_BUFFERED_BODY,
+};
 use crate::value::{Map, Value};
 use crate::vm::Vm;
 
-/// Largest response body this client will buffer, in bytes.
-const MAX_BODY: usize = 64 * 1024 * 1024;
-
-/// Maximum number of redirects followed automatically.
-const MAX_REDIRECTS: u8 = 5;
-
-/// Upper bound for a timeout, in seconds, to keep `Duration` construction safe.
-const MAX_TIMEOUT: f64 = 86_400.0;
-
-/// Bodies larger than this are exposed only through `body_bytes`; building the
-/// lossy UTF-8 copy as well would double the peak memory of a large response.
 const BODY_TEXT_LIMIT: usize = 8 * 1024 * 1024;
 
+/// Register the `fetch` namespace. `http` is registered from `net::install`.
 pub fn install(env: &mut Globals) {
-    env.insert(
-        "fetch".to_string(),
-        namespace(&[
-            ("request", b_request),
-            ("get", b_get),
-            ("post", b_post),
-            ("put", b_put),
-            ("patch", b_patch),
-            ("delete", b_delete),
-            ("head", b_head),
-            ("get_json", b_get_json),
-            ("post_json", b_post_json),
-        ]),
-    );
+    env.insert("fetch".to_string(), fetch_namespace());
 }
 
-fn options(args: &[Value], index: usize) -> Option<Map> {
-    match args.get(index) {
-        Some(Value::Map(map)) => Some(map.borrow().clone()),
-        _ => None,
-    }
+/// Namespace value for `fetch.*`.
+pub fn fetch_namespace() -> Value {
+    namespace(&[
+        ("request", fetch_api::request),
+        ("get", fetch_api::get),
+        ("post", fetch_api::post),
+        ("put", fetch_api::put),
+        ("patch", fetch_api::patch),
+        ("delete", fetch_api::delete),
+        ("head", fetch_api::head),
+        ("options", fetch_api::options),
+        ("get_json", fetch_api::get_json),
+        ("post_json", fetch_api::post_json),
+        ("put_json", fetch_api::put_json),
+        ("patch_json", fetch_api::patch_json),
+        ("delete_json", fetch_api::delete_json),
+        ("get_bytes", fetch_api::get_bytes),
+        ("post_bytes", fetch_api::post_bytes),
+        ("put_bytes", fetch_api::put_bytes),
+        ("patch_bytes", fetch_api::patch_bytes),
+        ("download", fetch_api::download),
+        ("post_multipart", fetch_api::post_multipart),
+        ("post_form", fetch_api::post_form),
+    ])
 }
 
-fn body_argument(value: &Value, function: &str) -> VResult<Vec<u8>> {
-    match value {
-        Value::Text(text) => Ok(text.as_bytes().to_vec()),
-        Value::Bytes(data) => Ok(data.to_vec()),
-        other => Err(RuntimeError::new(format!(
-            "{function}: body must be text or bytes, not {}",
-            other.type_name()
-        ))),
-    }
+/// Namespace value for `http.*` (same native engine as `fetch.*`).
+pub fn http_namespace() -> Value {
+    namespace(&[
+        ("request", http_api::request),
+        ("get", http_api::get),
+        ("post", http_api::post),
+        ("put", http_api::put),
+        ("patch", http_api::patch),
+        ("delete", http_api::delete),
+        ("head", http_api::head),
+        ("options", http_api::options),
+        ("get_json", http_api::get_json),
+        ("post_json", http_api::post_json),
+        ("put_json", http_api::put_json),
+        ("patch_json", http_api::patch_json),
+        ("delete_json", http_api::delete_json),
+        ("get_bytes", http_api::get_bytes),
+        ("post_bytes", http_api::post_bytes),
+        ("put_bytes", http_api::put_bytes),
+        ("patch_bytes", http_api::patch_bytes),
+        ("download", http_api::download),
+        ("post_multipart", http_api::post_multipart),
+        ("post_form", http_api::post_form),
+    ])
 }
 
-fn b_request(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 2, 3, "fetch.request")?;
-    let method = match &args[0] {
-        Value::Text(text) => text.to_uppercase(),
-        other => {
-            return Err(RuntimeError::new(format!(
-                "fetch.request: method must be text, not {}",
-                other.type_name()
-            )))
+macro_rules! namespace_api {
+    ($module:ident, $prefix:literal) => {
+        pub mod $module {
+            use super::*;
+
+            pub fn request(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                request_native(concat!($prefix, ".request"), vm, args)
+            }
+            pub fn get(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_without_body(concat!($prefix, ".get"), "GET", vm, args)
+            }
+            pub fn delete(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_without_body(concat!($prefix, ".delete"), "DELETE", vm, args)
+            }
+            pub fn head(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_without_body(concat!($prefix, ".head"), "HEAD", vm, args)
+            }
+            pub fn options(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_without_body(concat!($prefix, ".options"), "OPTIONS", vm, args)
+            }
+            pub fn post(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_with_body(concat!($prefix, ".post"), "POST", vm, args)
+            }
+            pub fn put(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_with_body(concat!($prefix, ".put"), "PUT", vm, args)
+            }
+            pub fn patch(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                method_with_body(concat!($prefix, ".patch"), "PATCH", vm, args)
+            }
+            pub fn get_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                get_json_native(concat!($prefix, ".get_json"), "GET", vm, args)
+            }
+            pub fn post_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                json_with_body(concat!($prefix, ".post_json"), "POST", vm, args)
+            }
+            pub fn put_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                json_with_body(concat!($prefix, ".put_json"), "PUT", vm, args)
+            }
+            pub fn patch_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                json_with_body(concat!($prefix, ".patch_json"), "PATCH", vm, args)
+            }
+            pub fn delete_json(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                get_json_native(concat!($prefix, ".delete_json"), "DELETE", vm, args)
+            }
+            pub fn get_bytes(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                bytes_without_body(concat!($prefix, ".get_bytes"), "GET", vm, args)
+            }
+            pub fn post_bytes(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                bytes_with_body(concat!($prefix, ".post_bytes"), "POST", vm, args)
+            }
+            pub fn put_bytes(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                bytes_with_body(concat!($prefix, ".put_bytes"), "PUT", vm, args)
+            }
+            pub fn patch_bytes(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                bytes_with_body(concat!($prefix, ".patch_bytes"), "PATCH", vm, args)
+            }
+            pub fn download(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                download_native(concat!($prefix, ".download"), vm, args)
+            }
+            pub fn post_multipart(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                multipart_native(concat!($prefix, ".post_multipart"), $prefix, vm, args)
+            }
+            pub fn post_form(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+                form_native(concat!($prefix, ".post_form"), $prefix, vm, args)
+            }
         }
     };
-    let url = match &args[1] {
-        Value::Text(text) => text.to_string(),
-        other => {
-            return Err(RuntimeError::new(format!(
-                "fetch.request: url must be text, not {}",
-                other.type_name()
-            )))
-        }
-    };
-    let opts = options(args, 2);
-    request_impl(&method, &url, opts.as_ref(), None, None)
 }
 
-fn b_get(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 1, 2, "fetch.get")?;
-    let url = text_arg(args, 0, "fetch.get")?;
-    request_impl("GET", &url, options(args, 1).as_ref(), None, None)
+namespace_api!(fetch_api, "fetch");
+namespace_api!(http_api, "http");
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flavor {
+    Fetch,
+    Http,
 }
 
-fn b_delete(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 1, 2, "fetch.delete")?;
-    let url = text_arg(args, 0, "fetch.delete")?;
-    request_impl("DELETE", &url, options(args, 1).as_ref(), None, None)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResponseKind {
+    Text,
+    Bytes,
 }
 
-fn b_head(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 1, 2, "fetch.head")?;
-    let url = text_arg(args, 0, "fetch.head")?;
-    request_impl("HEAD", &url, options(args, 1).as_ref(), None, None)
-}
-
-fn b_post(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 2, 3, "fetch.post")?;
-    let body = body_argument(&args[1], "fetch.post")?;
-    let url = text_arg(args, 0, "fetch.post")?;
-    request_impl(
-        "POST",
-        &url,
-        options(args, 2).as_ref(),
-        Some(body),
-        Some("application/x-www-form-urlencoded"),
-    )
-}
-
-fn b_put(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 2, 3, "fetch.put")?;
-    let body = body_argument(&args[1], "fetch.put")?;
-    let url = text_arg(args, 0, "fetch.put")?;
-    request_impl(
-        "PUT",
-        &url,
-        options(args, 2).as_ref(),
-        Some(body),
-        Some("application/x-www-form-urlencoded"),
-    )
-}
-
-fn b_patch(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 2, 3, "fetch.patch")?;
-    let body = body_argument(&args[1], "fetch.patch")?;
-    let url = text_arg(args, 0, "fetch.patch")?;
-    request_impl(
-        "PATCH",
-        &url,
-        options(args, 2).as_ref(),
-        Some(body),
-        Some("application/x-www-form-urlencoded"),
-    )
-}
-
-fn b_get_json(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 1, 2, "fetch.get_json")?;
-    let url = text_arg(args, 0, "fetch.get_json")?;
-    let response = request_impl("GET", &url, options(args, 1).as_ref(), None, None)?;
-    json_body(response, "fetch.get_json")
-}
-
-fn b_post_json(_vm: &mut Vm, args: &[Value]) -> VResult<Value> {
-    arity(args, 2, 3, "fetch.post_json")?;
-    let body = args[1]
-        .to_json()
-        .map_err(|error| RuntimeError::new(format!("fetch.post_json: {error}")))?;
-    let url = text_arg(args, 0, "fetch.post_json")?;
-    let response = request_impl(
-        "POST",
-        &url,
-        options(args, 2).as_ref(),
-        Some(body.into_bytes()),
-        Some("application/json"),
-    )?;
-    json_body(response, "fetch.post_json")
+struct PreparedOptions {
+    client: RequestOptions,
+    body: Option<Vec<u8>>,
 }
 
 fn text_arg(args: &[Value], index: usize, function: &str) -> VResult<String> {
     match args.get(index) {
         Some(Value::Text(text)) => Ok(text.to_string()),
         other => Err(RuntimeError::new(format!(
-            "{function}: argument {} must be text, not {}",
+            "{function}: argument {} must be text, got {}",
             index + 1,
             other.map(Value::type_name).unwrap_or("nothing")
         ))),
     }
 }
 
-fn json_body(response: Value, function: &str) -> VResult<Value> {
-    let Value::Map(map) = &response else {
-        return Err(RuntimeError::new("fetch: invalid response object"));
-    };
-    let map = map.borrow();
-    let status = map.get("status").and_then(Value::as_int).unwrap_or(0);
-    if let Some(error) = map.get("error").and_then(Value::as_text) {
-        return Err(RuntimeError::new(format!(
-            "{function}: network error after HTTP {status}: {error}"
-        )));
+fn options_map(args: &[Value], index: usize, function: &str) -> VResult<Map> {
+    match args.get(index) {
+        None | Some(Value::Nil) => Ok(Map::new()),
+        Some(Value::Map(map)) => Ok(map.borrow().clone()),
+        Some(other) => Err(RuntimeError::new(format!(
+            "{function}: options must be a map, got {}",
+            other.type_name()
+        ))),
     }
-    let body = map.get("body").and_then(Value::as_text).unwrap_or_default();
-    if body.trim().is_empty() {
-        return Err(RuntimeError::new(format!(
-            "{function}: HTTP {status} returned an empty body"
-        )));
-    }
-    crate::json::decode(body).map_err(|error| {
-        let snippet: String = body.chars().take(200).collect();
-        let ellipsis = if body.chars().count() > 200 {
-            "..."
-        } else {
-            ""
-        };
-        RuntimeError::new(format!(
-            "{function}: HTTP {status} returned invalid JSON ({error}); body: {snippet}{ellipsis}"
-        ))
-    })
-}
-
-enum ProxySetting {
-    /// Use `HTTP(S)_PROXY`/`ALL_PROXY`, honoring `NO_PROXY`.
-    Auto,
-    /// The `proxy: nil`/`proxy: ""` option disables proxying.
-    Disabled,
-    /// An explicit `http://host:port` proxy.
-    Url(String),
-}
-
-struct Options {
-    headers: Vec<(String, String)>,
-    query: Vec<(String, String)>,
-    timeout: Duration,
-    proxy: ProxySetting,
 }
 
 fn validate_header_name(name: &str, function: &str) -> VResult<()> {
@@ -249,7 +214,11 @@ fn validate_header_value(name: &str, value: &str, function: &str) -> VResult<()>
 }
 
 fn validate_method(method: &str, function: &str) -> VResult<()> {
-    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_uppercase() || b == b'-') {
+    if method.is_empty()
+        || !method
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte == b'-')
+    {
         return Err(RuntimeError::new(format!(
             "{function}: invalid HTTP method `{method}`"
         )));
@@ -257,49 +226,81 @@ fn validate_method(method: &str, function: &str) -> VResult<()> {
     Ok(())
 }
 
-fn parse_options(opts: Option<&Map>, function: &str) -> VResult<Options> {
-    let mut parsed = Options {
-        headers: Vec::new(),
-        query: Vec::new(),
-        timeout: Duration::from_secs(30),
-        proxy: ProxySetting::Auto,
-    };
-    let Some(map) = opts else {
-        return Ok(parsed);
-    };
-    if let Some(Value::Map(headers)) = map.get("headers") {
+fn validate_url(url: &str, function: &str) -> VResult<()> {
+    if url.contains('\r') || url.contains('\n') {
+        return Err(RuntimeError::new(format!(
+            "{function}: URL cannot contain newlines"
+        )));
+    }
+    let parsed = Url::parse(url)
+        .map_err(|error| RuntimeError::new(format!("{function}: invalid URL `{url}`: {error}")))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(RuntimeError::new(format!(
+            "{function}: unsupported URL scheme `{}`",
+            parsed.scheme()
+        )));
+    }
+    Ok(())
+}
+
+fn parse_options(map: &Map, function: &str) -> VResult<PreparedOptions> {
+    let mut client = RequestOptions::default();
+    if let Some(value) = map.get("headers") {
+        let Value::Map(headers) = value else {
+            if !value.is_nil() {
+                return Err(RuntimeError::new(format!(
+                    "{function}: headers must be a map, got {}",
+                    value.type_name()
+                )));
+            }
+            return parse_remaining_options(map, function, client);
+        };
         for (name, value) in headers.borrow().iter() {
             validate_header_name(name, function)?;
-            let value = value.as_text().ok_or_else(|| {
-                RuntimeError::new(format!("{function}: header `{name}` must be text"))
-            })?;
-            validate_header_value(name, value, function)?;
-            parsed.headers.push((name.clone(), value.to_string()));
+            let value = value.to_text();
+            validate_header_value(name, &value, function)?;
+            client.headers.push((name.clone(), value));
         }
     }
-    if let Some(Value::Map(query)) = map.get("query") {
-        for (name, value) in query.borrow().iter() {
-            let value = value.as_text().ok_or_else(|| {
-                RuntimeError::new(format!("{function}: query value `{name}` must be text"))
-            })?;
-            parsed.query.push((name.clone(), value.to_string()));
+    parse_remaining_options(map, function, client)
+}
+
+fn parse_remaining_options(
+    map: &Map,
+    function: &str,
+    mut client: RequestOptions,
+) -> VResult<PreparedOptions> {
+    if let Some(value) = map.get("query") {
+        if !value.is_nil() {
+            let Value::Map(query) = value else {
+                return Err(RuntimeError::new(format!(
+                    "{function}: query must be a map, got {}",
+                    value.type_name()
+                )));
+            };
+            for (name, value) in query.borrow().iter() {
+                client.query.push((name.clone(), value.to_text()));
+            }
         }
     }
     if let Some(value) = map.get("timeout") {
-        let seconds = match value {
-            Value::Int(value) if *value >= 0 => *value as f64,
-            Value::Float(value) if *value >= 0.0 => *value,
-            other => {
-                return Err(RuntimeError::new(format!(
-                    "{function}: timeout must be a non-negative number, not {}",
-                    other.type_name()
-                )))
-            }
-        };
-        parsed.timeout = Duration::from_secs_f64(seconds.clamp(0.001, MAX_TIMEOUT));
+        if !value.is_nil() {
+            let seconds = match value {
+                Value::Int(value) if *value >= 0 => *value as f64,
+                Value::Float(value) if *value >= 0.0 && value.is_finite() => *value,
+                other => {
+                    return Err(RuntimeError::new(format!(
+                        "{function}: timeout must be a non-negative number, not {}",
+                        other.type_name()
+                    )))
+                }
+            };
+            client.timeout = http_client::timeout_from_seconds(seconds)
+                .map_err(|error| RuntimeError::new(format!("{function}: {error}")))?;
+        }
     }
     if let Some(value) = map.get("proxy") {
-        parsed.proxy = match value {
+        client.proxy = match value {
             Value::Nil => ProxySetting::Disabled,
             Value::Text(text) if text.trim().is_empty() => ProxySetting::Disabled,
             Value::Text(text) => ProxySetting::Url(text.to_string()),
@@ -311,607 +312,702 @@ fn parse_options(opts: Option<&Map>, function: &str) -> VResult<Options> {
             }
         };
     }
-    Ok(parsed)
+    if let Some(value) = map.get("tls") {
+        if !value.is_nil() {
+            let Value::Map(tls) = value else {
+                return Err(RuntimeError::new(format!(
+                    "{function}: tls must be a map, got {}",
+                    value.type_name()
+                )));
+            };
+            let tls = tls.borrow();
+            let path = |key: &str| -> VResult<Option<PathBuf>> {
+                match tls.get(key) {
+                    None | Some(Value::Nil) => Ok(None),
+                    Some(Value::Text(text)) => Ok(Some(PathBuf::from(text.as_ref()))),
+                    Some(other) => Err(RuntimeError::new(format!(
+                        "{function}: tls.{key} must be text, got {}",
+                        other.type_name()
+                    ))),
+                }
+            };
+            client.tls = TlsOptions {
+                ca_cert: path("ca_cert")?,
+                client_cert: path("client_cert")?,
+                client_key: path("client_key")?,
+            };
+        }
+    }
+    let body = match map.get("body") {
+        None | Some(Value::Nil) => None,
+        Some(Value::Text(text)) => Some(text.as_bytes().to_vec()),
+        Some(Value::Bytes(data)) => Some(data.to_vec()),
+        Some(other) => {
+            return Err(RuntimeError::new(format!(
+                "{function}: body must be text or bytes, not {}",
+                other.type_name()
+            )))
+        }
+    };
+    Ok(PreparedOptions { client, body })
 }
 
-fn is_sensitive_header(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "authorization" | "cookie" | "proxy-authorization"
-    )
+fn body_argument(args: &[Value], index: usize, function: &str) -> VResult<Vec<u8>> {
+    match args.get(index) {
+        Some(Value::Text(text)) => Ok(text.as_bytes().to_vec()),
+        Some(Value::Bytes(data)) => Ok(data.to_vec()),
+        other => Err(RuntimeError::new(format!(
+            "{function}: body must be text or bytes, not {}",
+            other.map(Value::type_name).unwrap_or("nothing")
+        ))),
+    }
 }
 
-fn same_origin(left: &Url, right: &Url) -> bool {
-    left.scheme() == right.scheme()
-        && left.host_str() == right.host_str()
-        && left.port_or_known_default() == right.port_or_known_default()
+fn header_map(headers: &[(String, String)]) -> Value {
+    let mut map = Map::new();
+    for (name, value) in headers {
+        map.insert(name.clone(), Value::text(value.clone()));
+    }
+    Value::map(map)
 }
 
-fn request_impl(
+fn response_value(response: Response, flavor: Flavor, kind: ResponseKind) -> Value {
+    let status = Value::Int(response.status as i64);
+    let ok = Value::Bool((200..300).contains(&response.status));
+    let headers = header_map(&response.headers);
+    match flavor {
+        Flavor::Http => {
+            let mut map = Map::new();
+            map.insert("status".into(), status);
+            map.insert("ok".into(), ok);
+            map.insert("headers".into(), headers);
+            match kind {
+                ResponseKind::Text => {
+                    map.insert(
+                        "body".into(),
+                        Value::text(String::from_utf8_lossy(&response.body).into_owned()),
+                    );
+                }
+                ResponseKind::Bytes => {
+                    map.insert("body".into(), Value::bytes(response.body));
+                }
+            }
+            Value::map(map)
+        }
+        Flavor::Fetch => {
+            let mut grouped: BTreeMap<&str, Vec<Value>> = BTreeMap::new();
+            let mut cookies = Vec::new();
+            for (name, value) in &response.headers {
+                grouped
+                    .entry(name.as_str())
+                    .or_default()
+                    .push(Value::text(value.clone()));
+                if name == "set-cookie" {
+                    cookies.push(Value::text(value.clone()));
+                }
+            }
+            let header_values = Value::map_from(
+                grouped
+                    .into_iter()
+                    .map(|(name, values)| (name.to_string(), Value::list(values))),
+            );
+            let text = if kind == ResponseKind::Text && response.body.len() <= BODY_TEXT_LIMIT {
+                String::from_utf8_lossy(&response.body).into_owned()
+            } else {
+                String::new()
+            };
+            let body_bytes = Value::bytes(response.body);
+            let body = match kind {
+                ResponseKind::Bytes => body_bytes.clone(),
+                ResponseKind::Text => Value::text(text),
+            };
+            let mut map = Map::new();
+            map.insert("status".into(), status);
+            map.insert("ok".into(), ok);
+            map.insert("url".into(), Value::text(response.url));
+            map.insert("headers".into(), headers);
+            map.insert("header_values".into(), header_values);
+            map.insert("cookies".into(), Value::list(cookies));
+            map.insert("body".into(), body);
+            map.insert("body_bytes".into(), body_bytes);
+            Value::map(map)
+        }
+    }
+}
+
+fn error_response_value(error: &str, url: &str, flavor: Flavor, kind: ResponseKind) -> Value {
+    let mut map = Map::new();
+    map.insert("status".into(), Value::Int(0));
+    map.insert("ok".into(), Value::Bool(false));
+    map.insert("error".into(), Value::text(error.to_string()));
+    map.insert("headers".into(), Value::map(Map::new()));
+    match flavor {
+        Flavor::Http => {
+            map.insert(
+                "body".into(),
+                match kind {
+                    ResponseKind::Bytes => Value::bytes(Vec::new()),
+                    ResponseKind::Text => Value::text(String::new()),
+                },
+            );
+            Value::map(map)
+        }
+        Flavor::Fetch => {
+            map.insert("url".into(), Value::text(url.to_string()));
+            map.insert("header_values".into(), Value::map(Map::new()));
+            map.insert("cookies".into(), Value::list(Vec::new()));
+            map.insert(
+                "body".into(),
+                match kind {
+                    ResponseKind::Bytes => Value::bytes(Vec::new()),
+                    ResponseKind::Text => Value::text(String::new()),
+                },
+            );
+            map.insert("body_bytes".into(), Value::bytes(Vec::new()));
+            Value::map(map)
+        }
+    }
+}
+
+fn send_body(
+    function: &str,
     method: &str,
-    url_text: &str,
-    opts: Option<&Map>,
-    body: Option<Vec<u8>>,
+    url: &str,
+    opts: &Map,
+    body: Option<&RequestBody>,
+    default_content_type: Option<&str>,
+    flavor: Flavor,
+    kind: ResponseKind,
+) -> VResult<Value> {
+    let prepared = parse_options(opts, function)?;
+    validate_url(url, function)?;
+    let option_body;
+    let body_ref = if let Some(body) = body {
+        Some(body)
+    } else if let Some(bytes) = prepared.body {
+        option_body = RequestBody::from_bytes(bytes);
+        Some(&option_body)
+    } else {
+        None
+    };
+    match http_client::execute_buffered(
+        method,
+        url,
+        &prepared.client,
+        body_ref,
+        default_content_type,
+        MAX_BUFFERED_BODY,
+    ) {
+        Ok(response) => Ok(response_value(response, flavor, kind)),
+        Err(error) => Ok(error_response_value(&error, url, flavor, kind)),
+    }
+}
+
+fn send_json(
+    function: &str,
+    method: &str,
+    url: &str,
+    opts: &Map,
+    body: Option<&RequestBody>,
     default_content_type: Option<&str>,
 ) -> VResult<Value> {
-    validate_method(method, "fetch")?;
-    let mut options = parse_options(opts, "fetch")?;
-    let mut url = Url::parse(url_text)
-        .map_err(|error| RuntimeError::new(format!("fetch: invalid URL `{url_text}`: {error}")))?;
-    if !matches!(url.scheme(), "http" | "https") {
+    let prepared = parse_options(opts, function)?;
+    validate_url(url, function)?;
+    let option_body;
+    let body_ref = if let Some(body) = body {
+        Some(body)
+    } else if let Some(bytes) = prepared.body {
+        option_body = RequestBody::from_bytes(bytes);
+        Some(&option_body)
+    } else {
+        None
+    };
+    let response = match http_client::execute_buffered(
+        method,
+        url,
+        &prepared.client,
+        body_ref,
+        default_content_type,
+        MAX_BUFFERED_BODY,
+    ) {
+        Ok(response) => response,
+        Err(error) => {
+            return Err(RuntimeError::new(format!(
+                "{function}: network error after HTTP 0: {error}"
+            )))
+        }
+    };
+    json_from_response(function, response)
+}
+
+fn json_from_response(function: &str, response: Response) -> VResult<Value> {
+    let text = String::from_utf8_lossy(&response.body);
+    if text.trim().is_empty() {
         return Err(RuntimeError::new(format!(
-            "fetch: unsupported URL scheme `{}`",
-            url.scheme()
+            "{function}: HTTP {} returned an empty body",
+            response.status
         )));
     }
-    if !options.query.is_empty() {
-        let mut pairs = url.query_pairs_mut();
-        for (name, value) in &options.query {
-            pairs.append_pair(name, value);
-        }
-    }
-
-    // A single deadline covers every connection and redirect of the request.
-    let deadline = Instant::now() + options.timeout;
-    let mut method = method.to_string();
-    let mut body = body;
-    let mut redirects = 0u8;
-    loop {
-        if Instant::now() >= deadline {
-            return Ok(error_response("request deadline exceeded", url.as_str()));
-        }
-        match perform(
-            &method,
-            &url,
-            &options,
-            body.as_deref(),
-            default_content_type,
-            deadline,
-        ) {
-            Ok(response) => {
-                if response.status >= 300 && response.status < 400 && redirects < MAX_REDIRECTS {
-                    if let Some(location) = response.header("location") {
-                        let next = url.join(location).map_err(|error| {
-                            RuntimeError::new(format!(
-                                "fetch: invalid redirect to `{location}`: {error}"
-                            ))
-                        })?;
-                        // Never forward credentials across origins.
-                        if !same_origin(&url, &next) {
-                            options
-                                .headers
-                                .retain(|(name, _)| !is_sensitive_header(name));
-                        }
-                        if response.status == 303
-                            || ((response.status == 301 || response.status == 302)
-                                && method == "POST")
-                        {
-                            method = "GET".to_string();
-                            body = None;
-                        }
-                        url = next;
-                        redirects += 1;
-                        continue;
-                    }
-                }
-                return Ok(response.into_value(url.as_str()));
-            }
-            Err(error) => return Ok(error_response(&error, url.as_str())),
-        }
-    }
-}
-
-struct Response {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Vec<u8>,
-}
-
-impl Response {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .rev()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    }
-
-    fn into_value(self, url: &str) -> Value {
-        let headers = Value::map_from(
-            self.headers
-                .iter()
-                .map(|(name, value)| (name.clone(), Value::text(value.clone()))),
-        );
-        // Repeated headers (Set-Cookie above all) are not representable in a
-        // map. `header_values` keeps every value in wire order and `cookies`
-        // collects the Set-Cookie ones.
-        let mut grouped: std::collections::BTreeMap<&str, Vec<Value>> =
-            std::collections::BTreeMap::new();
-        let mut cookies = Vec::new();
-        for (name, value) in &self.headers {
-            grouped
-                .entry(name.as_str())
-                .or_default()
-                .push(Value::text(value.clone()));
-            if name == "set-cookie" {
-                cookies.push(Value::text(value.clone()));
-            }
-        }
-        let header_values = Value::map_from(
-            grouped
-                .into_iter()
-                .map(|(name, values)| (name.to_string(), Value::list(values))),
-        );
-        let text = if self.body.len() <= BODY_TEXT_LIMIT {
-            String::from_utf8_lossy(&self.body).into_owned()
+    crate::json::decode(&text).map_err(|error| {
+        let snippet: String = text.chars().take(200).collect();
+        let ellipsis = if text.chars().count() > 200 {
+            "..."
         } else {
-            String::new()
+            ""
         };
-        Value::map_from([
-            ("status".to_string(), Value::Int(self.status as i64)),
-            (
-                "ok".to_string(),
-                Value::Bool((200..300).contains(&self.status)),
-            ),
-            ("url".to_string(), Value::text(url.to_string())),
-            ("headers".to_string(), headers),
-            ("header_values".to_string(), header_values),
-            ("cookies".to_string(), Value::list(cookies)),
-            ("body".to_string(), Value::text(text)),
-            ("body_bytes".to_string(), Value::bytes(self.body)),
-        ])
-    }
-}
-
-fn error_response(error: &str, url: &str) -> Value {
-    Value::map_from([
-        ("status".to_string(), Value::Int(0)),
-        ("ok".to_string(), Value::Bool(false)),
-        ("url".to_string(), Value::text(url.to_string())),
-        ("headers".to_string(), Value::map(Map::new())),
-        ("header_values".to_string(), Value::map(Map::new())),
-        ("cookies".to_string(), Value::list(Vec::new())),
-        ("body".to_string(), Value::text(String::new())),
-        ("body_bytes".to_string(), Value::bytes(Vec::new())),
-        ("error".to_string(), Value::text(error.to_string())),
-    ])
-}
-
-fn remaining_time(deadline: Instant) -> Result<Duration, String> {
-    deadline
-        .checked_duration_since(Instant::now())
-        .filter(|duration| !duration.is_zero())
-        .ok_or_else(|| "request deadline exceeded".to_string())
-}
-
-fn host_header(host: &str, port: u16) -> String {
-    if port == 80 || port == 443 {
-        host.to_string()
-    } else {
-        format!("{host}:{port}")
-    }
-}
-
-fn origin_form(url: &Url) -> String {
-    let path = if url.path().is_empty() {
-        "/"
-    } else {
-        url.path()
-    };
-    match url.query() {
-        Some(query) => format!("{path}?{query}"),
-        None => path.to_string(),
-    }
-}
-
-/// Absolute request target for a plain HTTP request through a proxy. Built
-/// without userinfo so credentials embedded in the URL never reach the proxy.
-fn absolute_form(url: &Url, host: &str) -> String {
-    format!("{}://{}{}", url.scheme(), host, origin_form(url))
-}
-
-fn parse_proxy(text: &str) -> Result<Url, String> {
-    let url = Url::parse(text).map_err(|error| format!("invalid proxy URL `{text}`: {error}"))?;
-    if url.scheme() != "http" {
-        return Err(format!(
-            "only http:// proxies are supported, got `{}`",
-            url.scheme()
-        ));
-    }
-    if url.host_str().is_none() {
-        return Err(format!("proxy URL `{text}` has no host"));
-    }
-    Ok(url)
-}
-
-fn env_proxy(scheme: &str, host: &str) -> Option<String> {
-    if let Ok(no_proxy) = std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy")) {
-        for entry in no_proxy.split(',') {
-            let entry = entry.trim();
-            if entry == "*" {
-                return None;
-            }
-            let entry = entry.trim_start_matches('.');
-            if !entry.is_empty() && (host == entry || host.ends_with(&format!(".{entry}"))) {
-                return None;
-            }
-        }
-    }
-    let keys: [&str; 4] = if scheme == "https" {
-        ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-    } else {
-        ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
-    };
-    for key in keys {
-        if let Ok(value) = std::env::var(key) {
-            if !value.trim().is_empty() {
-                return Some(value);
-            }
-        }
-    }
-    None
-}
-
-fn resolve_proxy(options: &Options, scheme: &str, host: &str) -> Result<Option<Url>, String> {
-    match &options.proxy {
-        ProxySetting::Disabled => Ok(None),
-        ProxySetting::Url(text) => parse_proxy(text).map(Some),
-        ProxySetting::Auto => match env_proxy(scheme, host) {
-            Some(text) => parse_proxy(&text).map(Some),
-            None => Ok(None),
-        },
-    }
-}
-
-fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStream, String> {
-    let addresses = resolve(host, port)?;
-    let mut last_error = String::new();
-    for address in &addresses {
-        match TcpStream::connect_timeout(address, timeout) {
-            Ok(stream) => return Ok(stream),
-            Err(error) => last_error = error.to_string(),
-        }
-    }
-    Err(format!("could not connect to {host}:{port}: {last_error}"))
-}
-
-fn configure(tcp: &TcpStream, deadline: Instant) -> Result<(), String> {
-    let timeout = remaining_time(deadline)?;
-    tcp.set_read_timeout(Some(timeout))
-        .map_err(|error| format!("could not set read timeout: {error}"))?;
-    tcp.set_write_timeout(Some(timeout))
-        .map_err(|error| format!("could not set write timeout: {error}"))?;
-    let _ = tcp.set_nodelay(true);
-    Ok(())
-}
-
-fn send_connect(
-    tcp: &mut TcpStream,
-    target: &str,
-    proxy: &Url,
-    options: &Options,
-    deadline: Instant,
-) -> Result<(), String> {
-    let proxy_host = proxy.host_str().unwrap_or_default();
-    let proxy_port = proxy.port_or_known_default().unwrap_or(80);
-    let proxy_header = host_header(proxy_host, proxy_port);
-    let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {proxy_header}\r\n");
-    for (name, value) in &options.headers {
-        if name.eq_ignore_ascii_case("proxy-authorization") {
-            request.push_str(&format!("{name}: {value}\r\n"));
-        }
-    }
-    request.push_str("\r\n");
-    tcp.write_all(request.as_bytes())
-        .map_err(|error| format!("could not send CONNECT to proxy: {error}"))?;
-    tcp.flush()
-        .map_err(|error| format!("could not flush CONNECT: {error}"))?;
-    read_connect_response(tcp, deadline)
-}
-
-fn read_connect_response(tcp: &mut TcpStream, deadline: Instant) -> Result<(), String> {
-    let mut buffer = Vec::new();
-    let mut byte = [0u8; 1];
-    loop {
-        if Instant::now() >= deadline {
-            return Err("proxy CONNECT deadline exceeded".to_string());
-        }
-        let read = tcp
-            .read(&mut byte)
-            .map_err(|error| format!("could not read proxy response: {error}"))?;
-        if read == 0 {
-            return Err("proxy closed the connection during CONNECT".to_string());
-        }
-        buffer.push(byte[0]);
-        if buffer.ends_with(b"\r\n\r\n") {
-            break;
-        }
-        if buffer.len() > 16 * 1024 {
-            return Err("proxy CONNECT response is too large".to_string());
-        }
-    }
-    let text = String::from_utf8_lossy(&buffer);
-    let status = text
-        .lines()
-        .next()
-        .and_then(|line| line.split(' ').nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
-        .unwrap_or(0);
-    if status != 200 {
-        return Err(format!("proxy CONNECT failed with status {status}"));
-    }
-    Ok(())
-}
-
-fn perform(
-    method: &str,
-    url: &Url,
-    options: &Options,
-    body: Option<&[u8]>,
-    default_content_type: Option<&str>,
-    deadline: Instant,
-) -> Result<Response, String> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| format!("URL `{url}` has no host"))?;
-    let port = url
-        .port_or_known_default()
-        .ok_or_else(|| format!("URL `{url}` has no port"))?;
-    let host_header = host_header(host, port);
-    let proxy = resolve_proxy(options, url.scheme(), host)?;
-
-    let (mut stream, target): (Box<dyn crate::tls::ReadWrite>, String) = match &proxy {
-        Some(proxy) => {
-            let proxy_host = proxy
-                .host_str()
-                .ok_or_else(|| format!("proxy `{proxy}` has no host"))?;
-            let proxy_port = proxy.port_or_known_default().unwrap_or(80);
-            let mut tcp = connect(proxy_host, proxy_port, remaining_time(deadline)?)?;
-            configure(&tcp, deadline)?;
-            if url.scheme() == "https" {
-                send_connect(&mut tcp, &host_header, proxy, options, deadline)?;
-                configure(&tcp, deadline)?;
-                (
-                    Box::new(crate::tls::connect_tls(tcp, host)?),
-                    origin_form(url),
-                )
-            } else {
-                (Box::new(tcp), absolute_form(url, &host_header))
-            }
-        }
-        None => {
-            let tcp = connect(host, port, remaining_time(deadline)?)?;
-            configure(&tcp, deadline)?;
-            if url.scheme() == "https" {
-                (
-                    Box::new(crate::tls::connect_tls(tcp, host)?),
-                    origin_form(url),
-                )
-            } else {
-                (Box::new(tcp), origin_form(url))
-            }
-        }
-    };
-
-    let mut request = String::new();
-    request.push_str(&format!("{method} {target} HTTP/1.1\r\n"));
-    request.push_str(&format!("Host: {host_header}\r\n"));
-
-    let mut has_user_agent = false;
-    let mut has_accept = false;
-    let mut has_connection = false;
-    let mut has_content_type = false;
-    let mut has_content_length = false;
-    for (name, value) in &options.headers {
-        match name.to_ascii_lowercase().as_str() {
-            "host" => continue,
-            "user-agent" => has_user_agent = true,
-            "accept" => has_accept = true,
-            "connection" => has_connection = true,
-            "content-type" => has_content_type = true,
-            "content-length" => has_content_length = true,
-            _ => {}
-        }
-        request.push_str(&format!("{name}: {value}\r\n"));
-    }
-    if !has_user_agent {
-        request.push_str(&format!("User-Agent: senion/{}\r\n", crate::VERSION));
-    }
-    if !has_accept {
-        request.push_str("Accept: */*\r\n");
-    }
-    match body {
-        Some(data) => {
-            if !has_content_length {
-                request.push_str(&format!("Content-Length: {}\r\n", data.len()));
-            }
-            if !has_content_type {
-                if let Some(content_type) = default_content_type {
-                    request.push_str(&format!("Content-Type: {content_type}\r\n"));
-                }
-            }
-        }
-        None => request.push_str("Content-Length: 0\r\n"),
-    }
-    if !has_connection {
-        request.push_str("Connection: close\r\n");
-    }
-    request.push_str("\r\n");
-
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|error| format!("could not send request: {error}"))?;
-    if let Some(data) = body {
-        stream
-            .write_all(data)
-            .map_err(|error| format!("could not send request body: {error}"))?;
-    }
-    stream
-        .flush()
-        .map_err(|error| format!("could not flush request: {error}"))?;
-
-    let mut reader = BufReader::new(stream);
-    read_response(&mut reader, method == "HEAD", deadline)
-}
-
-fn resolve(host: &str, port: u16) -> Result<Vec<SocketAddr>, String> {
-    let addresses: Vec<SocketAddr> = (host, port)
-        .to_socket_addrs()
-        .map_err(|error| format!("could not resolve {host}: {error}"))?
-        .collect();
-    if addresses.is_empty() {
-        return Err(format!("{host} did not resolve to any address"));
-    }
-    Ok(addresses)
-}
-
-fn read_response(
-    reader: &mut impl BufRead,
-    head: bool,
-    deadline: Instant,
-) -> Result<Response, String> {
-    let status_line = read_line(reader, deadline)?;
-    let status = parse_status(&status_line)?;
-    let mut headers = Vec::new();
-    loop {
-        let line = read_line(reader, deadline)?;
-        if line.is_empty() {
-            break;
-        }
-        let (name, value) = line
-            .split_once(':')
-            .ok_or_else(|| format!("malformed response header: {line}"))?;
-        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
-    }
-    let body = if head {
-        Vec::new()
-    } else {
-        read_body(reader, &headers, deadline)?
-    };
-    Ok(Response {
-        status,
-        headers,
-        body,
+        RuntimeError::new(format!(
+            "{function}: HTTP {} returned invalid JSON ({error}); body: {snippet}{ellipsis}",
+            response.status
+        ))
     })
 }
 
-fn parse_status(line: &str) -> Result<u16, String> {
-    let mut parts = line.splitn(3, ' ');
-    let version = parts.next().unwrap_or_default();
-    if !version.starts_with("HTTP/") {
-        return Err(format!("invalid status line: {line}"));
-    }
-    parts
-        .next()
-        .ok_or_else(|| format!("invalid status line: {line}"))?
-        .parse::<u16>()
-        .map_err(|_| format!("invalid status code: {line}"))
+fn request_native(function: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, function)?;
+    let method = text_arg(args, 0, function)?.to_uppercase();
+    validate_method(&method, function)?;
+    let url = text_arg(args, 1, function)?;
+    let opts = options_map(args, 2, function)?;
+    let flavor = if function.starts_with("http.") {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        &method,
+        &url,
+        &opts,
+        None,
+        Some("application/x-www-form-urlencoded"),
+        flavor,
+        ResponseKind::Text,
+    )
 }
 
-fn read_body(
-    reader: &mut impl BufRead,
-    headers: &[(String, String)],
-    deadline: Instant,
-) -> Result<Vec<u8>, String> {
-    let chunked = headers.iter().any(|(name, value)| {
-        name == "transfer-encoding" && value.to_ascii_lowercase().contains("chunked")
-    });
-    if chunked {
-        return read_chunked(reader, deadline);
-    }
-    if let Some(length) = headers
-        .iter()
-        .rev()
-        .find(|(name, _)| name == "content-length")
-        .and_then(|(_, value)| value.trim().parse::<usize>().ok())
-    {
-        if length > MAX_BODY {
-            return Err(format!("response body is too large ({length} bytes)"));
-        }
-        let mut buffer = vec![0u8; length];
-        let mut filled = 0;
-        while filled < length {
-            if Instant::now() >= deadline {
-                return Err("request deadline exceeded".to_string());
-            }
-            let read = reader
-                .read(&mut buffer[filled..])
-                .map_err(|error| format!("could not read response body: {error}"))?;
-            if read == 0 {
-                return Err("connection closed before the response body completed".to_string());
-            }
-            filled += read;
-        }
-        return Ok(buffer);
-    }
-    let mut buffer = Vec::new();
-    let mut chunk = [0u8; 8192];
-    loop {
-        if Instant::now() >= deadline {
-            return Err("request deadline exceeded".to_string());
-        }
-        let read = reader
-            .read(&mut chunk)
-            .map_err(|error| format!("could not read response body: {error}"))?;
-        if read == 0 {
-            break;
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-        if buffer.len() > MAX_BODY {
-            return Err("response body is too large".to_string());
-        }
-    }
-    Ok(buffer)
+fn method_without_body(
+    function: &str,
+    method: &str,
+    _vm: &mut Vm,
+    args: &[Value],
+) -> VResult<Value> {
+    arity(args, 1, 2, function)?;
+    let url = text_arg(args, 0, function)?;
+    let opts = options_map(args, 1, function)?;
+    let flavor = if function.starts_with("http.") {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        method,
+        &url,
+        &opts,
+        None,
+        Some("application/x-www-form-urlencoded"),
+        flavor,
+        ResponseKind::Text,
+    )
 }
 
-fn read_chunked(reader: &mut impl BufRead, deadline: Instant) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    loop {
-        let line = read_line(reader, deadline)?;
-        let size_text = line.split(';').next().unwrap_or_default().trim();
-        let size = usize::from_str_radix(size_text, 16)
-            .map_err(|_| format!("invalid chunk size: {line}"))?;
-        if size == 0 {
-            loop {
-                let trailer = read_line(reader, deadline)?;
-                if trailer.is_empty() {
-                    break;
+fn method_with_body(function: &str, method: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, function)?;
+    let url = text_arg(args, 0, function)?;
+    let bytes = body_argument(args, 1, function)?;
+    let opts = options_map(args, 2, function)?;
+    let body = RequestBody::from_bytes(bytes);
+    let flavor = if function.starts_with("http.") {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        method,
+        &url,
+        &opts,
+        Some(&body),
+        Some("application/x-www-form-urlencoded"),
+        flavor,
+        ResponseKind::Text,
+    )
+}
+
+fn bytes_without_body(
+    function: &str,
+    method: &str,
+    _vm: &mut Vm,
+    args: &[Value],
+) -> VResult<Value> {
+    arity(args, 1, 2, function)?;
+    let url = text_arg(args, 0, function)?;
+    let opts = options_map(args, 1, function)?;
+    let flavor = if function.starts_with("http.") {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        method,
+        &url,
+        &opts,
+        None,
+        Some("application/x-www-form-urlencoded"),
+        flavor,
+        ResponseKind::Bytes,
+    )
+}
+
+fn bytes_with_body(function: &str, method: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, function)?;
+    let url = text_arg(args, 0, function)?;
+    let bytes = body_argument(args, 1, function)?;
+    let opts = options_map(args, 2, function)?;
+    let body = RequestBody::from_bytes(bytes);
+    let flavor = if function.starts_with("http.") {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        method,
+        &url,
+        &opts,
+        Some(&body),
+        Some("application/octet-stream"),
+        flavor,
+        ResponseKind::Bytes,
+    )
+}
+
+fn get_json_native(function: &str, method: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 1, 2, function)?;
+    let url = text_arg(args, 0, function)?;
+    let opts = options_map(args, 1, function)?;
+    send_json(
+        function,
+        method,
+        &url,
+        &opts,
+        None,
+        Some("application/x-www-form-urlencoded"),
+    )
+}
+
+fn json_with_body(function: &str, method: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, function)?;
+    let url = text_arg(args, 0, function)?;
+    let encoded = args[1]
+        .to_json()
+        .map_err(|error| RuntimeError::new(format!("{function}: {error}")))?;
+    let opts = options_map(args, 2, function)?;
+    let body = RequestBody::from_text(&encoded);
+    send_json(
+        function,
+        method,
+        &url,
+        &opts,
+        Some(&body),
+        Some("application/json"),
+    )
+}
+
+fn set_header(opts: &mut Map, name: &str, value: String) {
+    let mut headers = match opts.get("headers") {
+        Some(Value::Map(map)) => map.borrow().clone(),
+        _ => Map::new(),
+    };
+    let existing: Vec<String> = headers
+        .keys()
+        .filter(|key| key.eq_ignore_ascii_case(name))
+        .cloned()
+        .collect();
+    for key in existing {
+        headers.remove(&key);
+    }
+    headers.insert(name.to_ascii_lowercase(), Value::text(value));
+    opts.insert("headers".into(), Value::map(headers));
+}
+
+fn multipart_param(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' | '\n' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn multipart_body(
+    function: &str,
+    fields: &Map,
+    files: Option<&Map>,
+    boundary: &str,
+) -> VResult<RequestBody> {
+    let mut body = RequestBody::default();
+    for (name, value) in fields.iter() {
+        body.push_text(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n",
+            multipart_param(name)
+        ));
+        body.push_text(&value.to_text());
+        body.push_text("\r\n");
+    }
+    if let Some(files) = files {
+        for (field, spec) in files.iter() {
+            let (filename, content_type, source): (String, String, MultipartSource) = match spec {
+                Value::Bytes(data) => (
+                    field.clone(),
+                    "application/octet-stream".to_string(),
+                    MultipartSource::Bytes(data.to_vec()),
+                ),
+                Value::Text(text) => (
+                    field.clone(),
+                    "application/octet-stream".to_string(),
+                    MultipartSource::Bytes(text.as_bytes().to_vec()),
+                ),
+                Value::Map(meta) => {
+                    let meta = meta.borrow();
+                    let filename = meta
+                        .get("filename")
+                        .and_then(Value::as_text)
+                        .unwrap_or(field)
+                        .to_string();
+                    let content_type = meta
+                        .get("content_type")
+                        .and_then(Value::as_text)
+                        .unwrap_or("application/octet-stream")
+                        .to_string();
+                    let source = if let Some(data) = meta.get("data") {
+                        match data {
+                            Value::Bytes(data) => MultipartSource::Bytes(data.to_vec()),
+                            Value::Text(text) => MultipartSource::Bytes(text.as_bytes().to_vec()),
+                            other => {
+                                return Err(RuntimeError::new(format!(
+                                    "{function}: file `{field}` data must be bytes or text, not {}",
+                                    other.type_name()
+                                )))
+                            }
+                        }
+                    } else if let Some(path) = meta.get("path").and_then(Value::as_text) {
+                        MultipartSource::File(PathBuf::from(path))
+                    } else {
+                        return Err(RuntimeError::new(format!(
+                            "{function}: file `{field}` needs `data` or `path`"
+                        )));
+                    };
+                    (filename, content_type, source)
                 }
+                other => {
+                    return Err(RuntimeError::new(format!(
+                        "{function}: file `{field}` must be bytes, text or a map, not {}",
+                        other.type_name()
+                    )))
+                }
+            };
+            body.push_text(&format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n",
+                multipart_param(field),
+                multipart_param(&filename)
+            ));
+            match source {
+                MultipartSource::Bytes(data) => body.push_bytes(data),
+                MultipartSource::File(path) => body
+                    .push_file(&path)
+                    .map_err(|error| RuntimeError::new(format!("{function}: {error}")))?,
             }
-            break;
+            body.push_text("\r\n");
         }
-        if out.len() + size > MAX_BODY {
-            return Err("response body is too large".to_string());
-        }
-        if Instant::now() >= deadline {
-            return Err("request deadline exceeded".to_string());
-        }
-        let mut chunk = vec![0u8; size];
-        reader
-            .read_exact(&mut chunk)
-            .map_err(|error| format!("could not read response chunk: {error}"))?;
-        out.extend_from_slice(&chunk);
-        let mut crlf = [0u8; 2];
-        reader
-            .read_exact(&mut crlf)
-            .map_err(|error| format!("could not read chunk terminator: {error}"))?;
     }
-    Ok(out)
+    body.push_text(&format!("--{boundary}--\r\n"));
+    Ok(body)
 }
 
-fn read_line(reader: &mut impl BufRead, deadline: Instant) -> Result<String, String> {
-    if Instant::now() >= deadline {
-        return Err("request deadline exceeded".to_string());
+enum MultipartSource {
+    Bytes(Vec<u8>),
+    File(PathBuf),
+}
+
+fn multipart_native(
+    function: &str,
+    namespace: &str,
+    vm: &mut Vm,
+    args: &[Value],
+) -> VResult<Value> {
+    arity(args, 2, 4, function)?;
+    let url = text_arg(args, 0, function)?;
+    let fields = match &args[1] {
+        Value::Map(map) => map.borrow().clone(),
+        other => {
+            return Err(RuntimeError::new(format!(
+                "{function}: fields must be a map, got {}",
+                other.type_name()
+            )))
+        }
+    };
+    let files = match args.get(2) {
+        Some(Value::Map(map)) => Some(map.borrow().clone()),
+        Some(Value::Nil) | None => None,
+        Some(other) => {
+            return Err(RuntimeError::new(format!(
+                "{function}: files must be a map, not {}",
+                other.type_name()
+            )))
+        }
+    };
+    let mut opts = options_map(args, 3, function)?;
+    let boundary = format!("senion-{}-{:x}", std::process::id(), vm.random_u64());
+    let body = multipart_body(function, &fields, files.as_ref(), &boundary)?;
+    set_header(
+        &mut opts,
+        "content-type",
+        format!("multipart/form-data; boundary={boundary}"),
+    );
+    let flavor = if namespace == "http" {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        "POST",
+        &url,
+        &opts,
+        Some(&body),
+        None,
+        flavor,
+        ResponseKind::Text,
+    )
+}
+
+fn form_native(function: &str, namespace: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, function)?;
+    let url = text_arg(args, 0, function)?;
+    let fields = match &args[1] {
+        Value::Map(map) => map.borrow().clone(),
+        other => {
+            return Err(RuntimeError::new(format!(
+                "{function}: fields must be a map, got {}",
+                other.type_name()
+            )))
+        }
+    };
+    let opts = options_map(args, 2, function)?;
+    let encoded = crate::net::encode_query(&fields);
+    let body = RequestBody::from_text(&encoded);
+    let flavor = if namespace == "http" {
+        Flavor::Http
+    } else {
+        Flavor::Fetch
+    };
+    send_body(
+        function,
+        "POST",
+        &url,
+        &opts,
+        Some(&body),
+        Some("application/x-www-form-urlencoded"),
+        flavor,
+        ResponseKind::Text,
+    )
+}
+
+struct LazyDownload {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl LazyDownload {
+    fn new(path: PathBuf) -> Self {
+        LazyDownload { path, file: None }
     }
-    let mut buffer = Vec::new();
-    let read = reader
-        .read_until(b'\n', &mut buffer)
-        .map_err(|error| format!("could not read response: {error}"))?;
-    if read == 0 {
-        return Err("connection closed before the response completed".to_string());
+
+    fn ensure_file(&mut self) -> io::Result<&mut File> {
+        if self.file.is_none() {
+            self.file = Some(File::create(&self.path)?);
+        }
+        Ok(self.file.as_mut().expect("file was just created"))
     }
-    while matches!(buffer.last(), Some(b'\n') | Some(b'\r')) {
-        buffer.pop();
+
+    fn finish(&mut self) -> io::Result<u64> {
+        let file = self.ensure_file()?;
+        file.flush()?;
+        Ok(file.metadata()?.len())
     }
-    String::from_utf8(buffer).map_err(|_| "response contained invalid text".to_string())
+
+    fn abort(&mut self) {
+        if self.file.take().is_some() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+impl Write for LazyDownload {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.ensure_file()?.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.file {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
+    }
+}
+
+fn download_native(function: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Value> {
+    arity(args, 2, 3, function)?;
+    let url = text_arg(args, 0, function)?;
+    let path = PathBuf::from(text_arg(args, 1, function)?);
+    let opts = options_map(args, 2, function)?;
+    let prepared = parse_options(&opts, function)?;
+    validate_url(&url, function)?;
+    let mut target = LazyDownload::new(path.clone());
+    match http_client::execute_to_writer("GET", &url, &prepared.client, None, None, &mut target) {
+        Ok(response) => {
+            let size = match target.finish() {
+                Ok(size) => size,
+                Err(error) => {
+                    target.abort();
+                    return Ok(download_error(&format!(
+                        "{function}: could not finalize {}: {error}",
+                        path.display()
+                    )));
+                }
+            };
+            let mut map = Map::new();
+            map.insert("status".into(), Value::Int(response.status as i64));
+            map.insert(
+                "ok".into(),
+                Value::Bool((200..300).contains(&response.status)),
+            );
+            map.insert(
+                "path".into(),
+                Value::text(path.to_string_lossy().into_owned()),
+            );
+            map.insert("size".into(), Value::Int(size as i64));
+            map.insert("headers".into(), header_map(&response.headers));
+            Ok(Value::map(map))
+        }
+        Err(error) => {
+            target.abort();
+            Ok(download_error(&error))
+        }
+    }
+}
+
+fn download_error(error: &str) -> Value {
+    let mut map = Map::new();
+    map.insert("status".into(), Value::Int(0));
+    map.insert("ok".into(), Value::Bool(false));
+    map.insert("error".into(), Value::text(error.to_string()));
+    map.insert("headers".into(), Value::map(Map::new()));
+    Value::map(map)
 }

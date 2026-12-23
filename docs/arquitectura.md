@@ -44,7 +44,8 @@ El bytecode se produce y se ejecuta en memoria. `sen run` y `sen archivo.sen` no
 | `src/value.rs` | Valores, mapas ordenados, rangos, funciones y formateo. |
 | `src/diag.rs` | Posiciones, mapa de fuentes, diagnósticos y trazas. |
 | `src/json.rs` | Parser y serializador JSON propio. |
-| `src/net.rs` | Cliente HTTP sobre `curl`, servidor HTTP/1.1 con `std::net` y TLS opcional, URLs. |
+| `src/net.rs` | Servidor HTTP/1.1 con `std::net` y TLS opcional, URLs y registro de `http`/`web`/`url`. |
+| `src/http_client.rs` | Cliente HTTP/1.1 nativo compartido por `http.*`, `fetch.*` y la CLI: sockets, TLS, proxies, chunked, streaming y multipart. |
 | `src/fetch.rs` | Cliente HTTP/1.1 nativo con TLS, redirecciones y cuerpos binarios. |
 | `src/ws.rs` | Cliente WebSocket nativo sobre `tungstenite` y el mismo TLS que `fetch`. |
 | `src/tasks.rs` | Tareas con VMs aisladas en hilos y canales acotados con copia de datos. |
@@ -183,22 +184,21 @@ La VM es una máquina de pila de un solo hilo.
 | `builtins/semver.rs`, `fmt.rs`, `stats.rs` | Versiones semánticas y rangos, formato legible (`bytes`, `duration`, `number`, `ordinal`, `plural`, `percent`) y estadística descriptiva. |
 | `syntax.rs` | Recursos de resaltado embebidos y `sen syntax install/status/show/uninstall` para nano y Vim/Neovim. |
 | `builtins/system.rs` | Matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y SO. |
-| `fetch.rs`, `ws.rs`, `tasks.rs` | Cliente HTTP nativo, cliente WebSocket y tareas/canales aislados. |
-| `net.rs` | Cliente HTTP vía `curl`, servidor web con TLS opcional y URLs (`http`, `web`, `url`). |
+| `fetch.rs`, `http_client.rs` | Cliente HTTP/1.1 nativo y bindings de `http` y `fetch` (sockets propios, TLS con `rustls`, proxies, multipart y streaming). |
+| `ws.rs`, `tasks.rs` | Cliente WebSocket nativo y tareas/canales aislados. |
+| `net.rs` | Servidor web con TLS opcional y URLs (`web`, `url`); registra el espacio `http`. |
 
 Cada función nativa recibe `&mut Vm` y `&[Value]`, valida la aridad con `arity` y devuelve `VResult<Value>`. Los nombres se registran como globales y, cuando tiene sentido, también dentro de un espacio de nombres (`text.*`, `lists.*`, etc.).
 
 ### HTTP cliente
 
-`http.*` no implementa TLS ni HTTP/1.1. Ejecuta `curl` y devuelve un mapa normalizado:
+`http.*` y `fetch.*` comparten `http_client.rs` y devuelven un mapa normalizado:
 
 ```text
-{status, ok, body, headers, error?}
+{status, ok, url, headers, header_values, cookies, body, body_bytes, error?}
 ```
 
-La URL y las cabeceras (que pueden contener tokens) van en un archivo de configuración privado con permisos `0600`, pasado con `--config`. No aparecen en `argv`, así que `ps` y `/proc/<pid>/cmdline` no los exponen. El cuerpo de la petición se envía por stdin y la respuesta se recoge en archivos temporales que se borran al terminar.
-
-Ventajas: HTTPS, proxies y compresión los resuelve `curl`. Limitaciones: requiere `curl` y una llamada a un proceso por petición. `get_json` y `post_json` incluyen el estado HTTP, la causa de red y un fragmento del cuerpo en el error. `get_bytes`/`post_bytes` conservan el cuerpo como `bytes`; `download` hace que curl escriba directamente al archivo de destino por bloques; `post_multipart` construye un cuerpo `multipart/form-data` limitado a 64 MB.
+No usan `curl` ni procesos externos: abren un `TcpStream`, negocian TLS con `rustls` (proveedor puro de RustCrypto y raíces de `webpki-roots`), y hablan HTTP/1.1 directamente. Soportan los métodos estándar, redirecciones con conservación de método/cuerpo en `307/308`, proxies `http://` y `https://` (forma absoluta o túnel `CONNECT`), `Content-Length`, `Transfer-Encoding: chunked`, autenticación básica desde la URL, formularios, JSON, bytes, CA personalizada/mTLS y timeouts de plazo total. `post_multipart` envía archivos desde disco por bloques y `download` escribe respuestas (incluidas chunked) al archivo sin cargar el cuerpo completo en memoria. `fetch.*` conserva las claves extendidas; `http.*` mantiene `{status, ok, body, headers}` para compatibilidad. La CLI (`sen search` y la descarga firmada de `sen upgrade`) usa el mismo cliente y tampoco depende de `curl`.
 
 ### HTTP y WebSocket nativos
 
