@@ -7,6 +7,7 @@ Programas ejecutables que muestran el lenguaje y la biblioteca estándar. Todos 
 sen run examples/hello.sen
 sen run examples/tour.sen
 sen run examples/data.sen
+sen run examples/logging.sen
 sen check examples
 ```
 
@@ -15,6 +16,7 @@ sen check examples
 | `hello.sen` | Hola mundo, interpolación y datos del sistema. | Ninguno. |
 | `tour.sen` | Recorrido por tipos, operadores, control de flujo, funciones, pipelines, mapas y patrones. | Ninguno. |
 | `data.sen` | CSV, JSON, pipelines, agrupación y archivos temporales. | Ninguno. |
+| `logging.sen` | Registro con niveles, color, versiones semánticas, formato legible y estadística. | Ninguno. |
 | `api.sen` | Servidor HTTP con rutas, JSON, HTML, parámetros y echo. | Un puerto libre (8080 por defecto). |
 | `telegram-bot.sen` | Bot de Telegram con long polling. | `TELEGRAM_TOKEN` y red. |
 | `discord-bot.sen` | Bot de Discord con la API REST y polling. | `DISCORD_TOKEN` y red. |
@@ -46,6 +48,16 @@ Lee un CSV embebido, filtra y agrupa registros, calcula un promedio y escribe JS
 
 ```bash
 sen run examples/data.sen
+```
+
+## logging.sen
+
+Muestra los mensajes de `log` en stderr con campos estructurados y el nivel configurable, además de `fmt`, `semver`, `stats` y `color`:
+
+```bash
+sen run examples/logging.sen
+LOG_LEVEL=debug sen run examples/logging.sen
+NO_COLOR=1 sen run examples/logging.sen
 ```
 
 ## api.sen

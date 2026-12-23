@@ -1,6 +1,6 @@
 # El lenguaje Senion
 
-Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.8. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
+Esta guía cubre la sintaxis y la semántica de Senion 1.0.0-beta.9. Los ejemplos se pueden ejecutar con `sen run archivo.sen` o `sen archivo.sen`; las pruebas viven en archivos `*.test.sen`.
 
 ## Filosofía
 
@@ -19,6 +19,7 @@ No hay clases, herencia, macros ni un runtime `async`/`await`. Hay funciones, ci
 - Si existe una función `main()` sin parámetros, se llama automáticamente después de las sentencias de nivel superior.
 - Los argumentos de `sen run archivo.sen a b` están disponibles con `args()` y `os.args()`.
 - Un script con `#!/usr/bin/env sen` y permiso de ejecución se puede lanzar directamente.
+- Para resaltar la sintaxis en editores de terminal, ejecuta `sen syntax install`: instala los archivos de nano y Vim/Neovim con detección por extensión `.sen` (ver [`cli.md`](cli.md#sen-syntax)).
 
 ```senion
 # Las sentencias de nivel superior se ejecutan primero.

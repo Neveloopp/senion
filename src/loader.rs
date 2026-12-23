@@ -29,6 +29,10 @@ impl LoadFailure {
     pub fn render(&self) -> String {
         self.sources.render(&self.diagnostic)
     }
+
+    pub fn render_colored(&self) -> String {
+        self.sources.render_colored(&self.diagnostic)
+    }
 }
 
 struct Context {

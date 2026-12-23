@@ -179,6 +179,9 @@ La VM es una máquina de pila de un solo hilo.
 | `builtins/text.rs` | Texto, Unicode, recorte, relleno, HTML. |
 | `builtins/patterns.rs` | Expresiones regulares (`regex`). |
 | `builtins/data.rs` | JSON, CSV y utilidades de mapas (`json`, `csv`, `maps`). |
+| `builtins/logging.rs`, `style.rs` | `color`/`ansi` y `log`; política ANSI compartida con los diagnósticos (`SENION_COLOR`, `NO_COLOR`, `CLICOLOR*`, TTY por flujo). |
+| `builtins/semver.rs`, `fmt.rs`, `stats.rs` | Versiones semánticas y rangos, formato legible (`bytes`, `duration`, `number`, `ordinal`, `plural`, `percent`) y estadística descriptiva. |
+| `syntax.rs` | Recursos de resaltado embebidos y `sen syntax install/status/show/uninstall` para nano y Vim/Neovim. |
 | `builtins/system.rs` | Matemáticas, archivos, rutas, tiempo, aleatoriedad, procesos y SO. |
 | `fetch.rs`, `ws.rs`, `tasks.rs` | Cliente HTTP nativo, cliente WebSocket y tareas/canales aislados. |
 | `net.rs` | Cliente HTTP vía `curl`, servidor web con TLS opcional y URLs (`http`, `web`, `url`). |

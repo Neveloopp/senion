@@ -56,28 +56,71 @@ impl SourceMap {
         format!("{name}:{}", pos.line)
     }
 
-    /// Render a small diagnostic snippet with a caret.
+    /// Render a small diagnostic snippet with a caret, without colour.
     pub fn render(&self, d: &Diagnostic) -> String {
+        self.render_styled(d, false)
+    }
+
+    /// Render a diagnostic with colour when stderr is a terminal (or colour is
+    /// forced with `SENION_COLOR`/`CLICOLOR_FORCE`).
+    pub fn render_colored(&self, d: &Diagnostic) -> String {
+        self.render_styled(d, crate::style::stderr_enabled())
+    }
+
+    /// Render a diagnostic with an explicit colour decision.
+    pub fn render_styled(&self, d: &Diagnostic, color: bool) -> String {
         let mut out = String::new();
-        let kind = match d.kind {
-            DiagKind::Error => "error",
-            DiagKind::Warning => "warning",
+        let (kind, code) = match d.kind {
+            DiagKind::Error => ("error", "1;31"),
+            DiagKind::Warning => ("warning", "1;33"),
         };
-        out.push_str(&format!("{kind}: {}\n", d.message));
+        out.push_str(&crate::style::paint(kind, code, color));
+        out.push_str(": ");
+        out.push_str(&crate::style::paint(&d.message, "1", color));
+        out.push('\n');
         if let Some(pos) = d.pos {
-            out.push_str(&format!("  --> {}\n", self.place(pos)));
-            if let Some(line) = self.line_text(pos) {
-                out.push_str(&format!("   |\n   | {}\n", line.replace('\t', "    ")));
-                // Column is approximate: find the first non-space character.
-                let col = line.chars().take_while(|c| c.is_whitespace()).count();
-                out.push_str(&format!("   | {}^\n", " ".repeat(col)));
-            }
+            out.push_str("  ");
+            out.push_str(&crate::style::paint("-->", "2", color));
+            out.push(' ');
+            out.push_str(&crate::style::paint(&self.place(pos), "36", color));
+            out.push('\n');
+            render_snippet(&mut out, self, pos, color, code);
         }
         if let Some(hint) = &d.hint {
-            out.push_str(&format!("   = hint: {hint}\n"));
+            out.push_str("   ");
+            out.push_str(&crate::style::paint("=", "2", color));
+            out.push(' ');
+            out.push_str(&crate::style::paint("hint:", "36", color));
+            out.push(' ');
+            out.push_str(hint);
+            out.push('\n');
         }
         out
     }
+}
+
+/// Shared source snippet used by compile and runtime diagnostics.
+fn render_snippet(out: &mut String, sources: &SourceMap, pos: Pos, color: bool, caret: &str) {
+    let Some(line) = sources.line_text(pos) else {
+        return;
+    };
+    let gutter = crate::style::paint("   |", "34", color);
+    out.push_str(&gutter);
+    out.push('\n');
+    out.push_str(&gutter);
+    out.push(' ');
+    out.push_str(&line.replace('\t', "    "));
+    out.push('\n');
+    out.push_str(&gutter);
+    out.push(' ');
+    let column: usize = line
+        .chars()
+        .take_while(|c| c.is_whitespace())
+        .map(|c| if c == '\t' { 4 } else { 1 })
+        .sum();
+    out.push_str(&" ".repeat(column));
+    out.push_str(&crate::style::paint("^", caret, color));
+    out.push('\n');
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,29 +238,43 @@ impl RuntimeError {
     }
 
     pub fn render(&self, sources: &SourceMap) -> String {
+        self.render_styled(sources, false)
+    }
+
+    /// Render a runtime failure with colour when stderr is a terminal.
+    pub fn render_colored(&self, sources: &SourceMap) -> String {
+        self.render_styled(sources, crate::style::stderr_enabled())
+    }
+
+    /// Render a runtime failure with an explicit colour decision.
+    pub fn render_styled(&self, sources: &SourceMap, color: bool) -> String {
         let mut out = String::new();
+        out.push_str(&crate::style::paint("error", "1;31", color));
+        out.push_str(": ");
+        out.push_str(&crate::style::paint(&self.message, "1", color));
+        out.push('\n');
         if let Some(pos) = self.pos {
-            out.push_str(&format!(
-                "error: {}\n  --> {}\n",
-                self.message,
-                sources.place(pos)
-            ));
-            if let Some(line) = sources.line_text(pos) {
-                out.push_str(&format!("   |\n   | {}\n", line.replace('\t', "    ")));
-                let col = line.chars().take_while(|c| c.is_whitespace()).count();
-                out.push_str(&format!("   | {}^\n", " ".repeat(col)));
-            }
-        } else {
-            out.push_str(&format!("error: {}\n", self.message));
+            out.push_str("  ");
+            out.push_str(&crate::style::paint("-->", "2", color));
+            out.push(' ');
+            out.push_str(&crate::style::paint(&sources.place(pos), "36", color));
+            out.push('\n');
+            render_snippet(&mut out, sources, pos, color, "1;31");
         }
         if !self.frames.is_empty() {
-            out.push_str("  trace:\n");
+            out.push_str("  ");
+            out.push_str(&crate::style::paint("trace:", "1;35", color));
+            out.push('\n');
             for frame in &self.frames {
-                let place = frame
-                    .pos
-                    .map(|p| format!(" at {}", sources.place(p)))
-                    .unwrap_or_default();
-                out.push_str(&format!("    in {}{}\n", frame.function, place));
+                out.push_str("    ");
+                out.push_str(&crate::style::paint("in", "2", color));
+                out.push(' ');
+                out.push_str(&crate::style::paint(&frame.function, "36", color));
+                if let Some(pos) = frame.pos {
+                    out.push_str(" at ");
+                    out.push_str(&crate::style::paint(&sources.place(pos), "2", color));
+                }
+                out.push('\n');
             }
         }
         out
@@ -225,3 +282,52 @@ impl RuntimeError {
 }
 
 pub type VResult<T> = Result<T, RuntimeError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sources() -> SourceMap {
+        let mut sources = SourceMap::default();
+        sources.add("demo.sen", "  fn main()\n    echo(1)\n  end\n");
+        sources
+    }
+
+    #[test]
+    fn diagnostics_are_plain_by_default() {
+        let sources = sources();
+        let diagnostic =
+            Diagnostic::error("unexpected token", Pos::new(0, 2)).with_hint("check the expression");
+        let plain = sources.render(&diagnostic);
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("error: unexpected token"));
+        assert!(plain.contains("--> demo.sen:2"));
+        assert!(plain.contains("= hint: check the expression"));
+    }
+
+    #[test]
+    fn diagnostics_can_be_colored() {
+        let sources = sources();
+        let diagnostic = Diagnostic::error("unexpected token", Pos::new(0, 2));
+        let colored = sources.render_styled(&diagnostic, true);
+        assert!(colored.contains("\x1b[1;31merror\x1b[0m"));
+        assert!(colored.contains("\x1b[36mdemo.sen:2\x1b[0m"));
+        assert!(colored.contains("\x1b[1;31m^\x1b[0m"));
+    }
+
+    #[test]
+    fn runtime_errors_can_be_colored() {
+        let sources = sources();
+        let mut error = RuntimeError::at("division by zero", Pos::new(0, 2));
+        error.frames.push(TraceFrame {
+            function: "main".into(),
+            pos: Some(Pos::new(0, 1)),
+        });
+        let plain = error.render(&sources);
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("in main at demo.sen:1"));
+        let colored = error.render_styled(&sources, true);
+        assert!(colored.contains("\x1b[1;35mtrace:\x1b[0m"));
+        assert!(colored.contains("\x1b[36mmain\x1b[0m"));
+    }
+}

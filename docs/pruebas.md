@@ -43,6 +43,7 @@ sen test
 - `python3 tools/test_gc.py ./target/release/sen` estresa el colector de ciclos con cierres vivos y literales a medio construir.
 - `python3 tools/test_tasks.py ./target/release/sen` prueba WebSocket y `web.serve` simultáneos en VMs aisladas con canales.
 - `python3 tools/test_install.py ./target/release/sen` sirve un `tar.gz` local, ejecuta `install.sh` con `SENION_BASE_URL` y comprueba la verificación SHA-256, la instalación y `sen uninstall`.
+- `python3 tools/test_syntax.py ./target/release/sen` prueba la instalación idempotente y desinstalación del resaltado de sintaxis en un `HOME` aislado, además de diagnósticos y `color`/`log` coloreados o planos según el entorno.
 - `python3 tools/test_upgrade.py ./target/release/sen` (con `SENION_TEST_SIGNING_KEY`) valida `sen upgrade` contra una release local firmada: firma Ed25519, hash del instalador y rechazo de firma o script manipulados.
 - `python3 tools/check_docs.py . ./target/release/sen` compila todos los bloques ```` ```senion ```` de la documentación.
 - `python3 tools/fuzz_smoke.py ./target/release/sen` ejecuta 300 entradas pseudoaleatorias por `sen check` sin pánico ni caída.

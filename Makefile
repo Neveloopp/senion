@@ -39,6 +39,7 @@ test: release
 	python3 tools/test_tasks.py $(SEN)
 	python3 tools/test_install.py $(SEN)
 	python3 tools/test_gc.py $(SEN)
+	python3 tools/test_syntax.py $(SEN)
 	python3 tools/fuzz_smoke.py $(SEN)
 
 ## check: comprobación estática del código y los ejemplos
@@ -57,7 +58,7 @@ dist:
 	rm -rf dist/stage
 	mkdir -p dist/stage/senion
 	cp README.md LICENSE NOTICE CONTRIBUTING.md CHANGELOG.md SECURITY.md Cargo.toml Cargo.lock install.sh install.ps1 Makefile .gitignore deny.toml dist/stage/senion/
-	cp -R .cargo src tests tools examples docs assets dist/stage/senion/
+	cp -R .cargo src syntax tests tools examples docs assets dist/stage/senion/
 	cp -R .github dist/stage/senion/
 	if command -v zip >/dev/null 2>&1; then \
 		(cd dist/stage && zip -qr ../senion-$(VERSION).zip senion); \

@@ -1,0 +1,41 @@
+# Resaltado de sintaxis de Senion para GNU nano.
+#
+# Instalación automática:  sen syntax install
+# Instalación manual: copia este archivo a ~/.config/senion/senion.nanorc
+# y añade esta línea a ~/.nanorc:
+#   include "~/.config/senion/senion.nanorc"
+
+syntax "senion" "\.sen$"
+
+# Palabras clave
+color brightmagenta "\<(fn|shape|when|elsewhen|otherwise|then|end|while|do|for|in|match|case|return|break|continue|use|export|as)\>"
+
+# Booleanos y nil
+color brightred "\<(true|false|nil)\>"
+
+# Espacios de nombres nativos
+color brightcyan "\<(math|fs|path|time|rand|proc|os|text|lists|dicts|maps|json|csv|regex|crypto|bin|fetch|ws|tasks|http|web|url|log|color|ansi|semver|fmt|stats)\>"
+
+# Funciones integradas
+color cyan "\<(echo|print|show|inspect|type_of|typeof|str|int|float|bool|bytes|len|range|args|env|cwd|exit|assert|panic|attempt|input|sleep|test|now_ms|split|lines|words|join|trim|strip|trim_start|trim_end|upper|lower|capitalize|title|replace|starts_with|ends_with|contains|index_of|last_index_of|slice|chars|repeat|pad_left|pad_right|ord|chr|format|map|filter|reduce|reject|flat_map|flatten|find|find_index|any|all|count|sum|min|max|first|last|sort|sort_by|reverse|take|drop|take_while|drop_while|zip|enumerate|unique|group_by|chunk|partition|push|pop|shift|unshift|keys|values|items|get|set|has|delete|merge|pick|omit)\>"
+
+# Números (enteros, decimales y exponentes)
+color yellow "\<[0-9][0-9_]*(\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?\>"
+
+# Acceso a campos
+color brightblue "\.[A-Za-z_][A-Za-z0-9_]*"
+
+# Operadores
+color brightwhite "[-+*/%<>=!&|^~?]+"
+
+# Puntuación
+color brightwhite "[][(){}.,:;]"
+
+# Textos
+color green "\"[^\"]*\""
+color green "'[^']*'"
+color green "'''"
+color green "\"\"\""
+
+# Comentarios al final para que tapen el resto de la línea.
+color brightblack "#.*"

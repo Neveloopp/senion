@@ -27,6 +27,7 @@ Sin argumentos, `sen` abre el REPL. `sen help` imprime la ayuda y termina con c�
 | `sen remove <nombre>` | `rm` | Elimina una dependencia. |
 | `sen list` | `deps` | Lista dependencias. |
 | `sen search <texto>` | | Busca paquetes en GitHub. |
+| `sen syntax <install\|status\|show\|uninstall>` | | Instala o consulta el resaltado de sintaxis para nano y Vim. |
 | `sen doctor` | | Diagnóstico de la instalación. |
 | `sen upgrade` | | Descarga e instala la última release. |
 | `sen verify-release <SHA256SUMS> [firma]` | | Verifica la firma Ed25519 de un release. |
@@ -157,7 +158,7 @@ sen repl
 Sesión interactiva que conserva variables y funciones entre fragmentos:
 
 ```
-Senion 1.0.0-beta.8 REPL. :help for help, :quit to exit.
+Senion 1.0.0-beta.9 REPL. :help for help, :quit to exit.
 sen> x := 21
 sen> x * 2
 42
@@ -236,6 +237,26 @@ sen search telegram
 - `sen search` consulta el topic `senion-package` en GitHub. Requiere `curl`.
 - `sen add` e `sen install` requieren `git`.
 
+## `sen syntax`
+
+```bash
+sen syntax install            # nano + Vim/Neovim para el usuario actual
+sen syntax install nano
+sen syntax install vim
+sen syntax status
+sen syntax show nano
+sen syntax show vim
+sen syntax show vim-ftdetect
+sen syntax uninstall
+```
+
+Los archivos de resaltado van embebidos en el binario:
+
+- **nano:** escribe `${XDG_CONFIG_HOME:-~/.config}/senion/senion.nanorc` y añade un bloque idempotente `# >>> senion syntax >>>` con la línea `include` a `~/.nanorc` (o a `~/.config/nano/nanorc` si ese archivo ya existe y `~/.nanorc` no).
+- **Vim/Neovim:** escribe `~/.vim/syntax/senion.vim` y `~/.vim/ftdetect/senion.vim` (en Windows, `~/vimfiles/`). La detección se activa por la extensión `.sen`.
+
+`install` se puede repetir sin duplicar líneas; `uninstall` solo borra archivos o bloques que coincidan con lo instalado y no toca archivos modificados por el usuario. `show` imprime el recurso embebido. Tras instalar, abre un archivo `.sen` en una sesión nueva de nano o Vim.
+
 ## `sen doctor`
 
 ```bash
@@ -244,12 +265,12 @@ sen doctor
 
 Comprueba:
 
-- versión y formato de bytecode;
-- plataforma, arquitectura y familia;
+- versión y plataforma, arquitectura y familia;
 - ruta del ejecutable y directorio actual;
 - `git`, `curl` y shell;
 - escritura en el directorio temporal;
-- compilación y ejecución de `1 + 1` en la VM.
+- compilación y ejecución de `1 + 1` en la VM;
+- si el resaltado de sintaxis de nano y Vim está instalado en el usuario actual.
 
 Si falta `git` o `curl`, muestra una nota con la consecuencia. No falla por su ausencia.
 
@@ -261,7 +282,7 @@ sen -v
 ```
 
 ```
-sen 1.0.0-beta.8
+sen 1.0.0-beta.9
 ```
 
 ## `sen upgrade` y `sen uninstall`
@@ -271,7 +292,7 @@ sen upgrade
 sen uninstall
 ```
 
-`sen upgrade` descarga el instalador del último release junto con `SHA256SUMS` y `SHA256SUMS.ed25519`, verifica la firma Ed25519 y el SHA-256 del propio instalador con la clave pública embebida y solo entonces lo ejecuta; el instalador vuelve a verificar la firma y el binario. Después actualiza el ejecutable con el mismo comportamiento que la instalación inicial. `sen uninstall` elimina el ejecutable actual y el bloque `# >>> senion >>>` que el instalador añadió al perfil del shell. No borra proyectos ni `sen_modules/`.
+`sen upgrade` descarga el instalador del último release junto con `SHA256SUMS` y `SHA256SUMS.ed25519`, verifica la firma Ed25519 y el SHA-256 del propio instalador con la clave pública embebida y solo entonces lo ejecuta; el instalador vuelve a verificar la firma y el binario. Después actualiza el ejecutable con el mismo comportamiento que la instalación inicial. `sen uninstall` elimina el ejecutable actual, los archivos de sintaxis instalados por `sen syntax install` y el bloque `# >>> senion >>>` que el instalador añadió al perfil del shell. No borra proyectos ni `sen_modules/`.
 
 ## `sen verify-release`
 
@@ -300,6 +321,12 @@ Comprueba que `SHA256SUMS` está firmado con la clave Ed25519 de releases embebi
 | `HOME` / `USERPROFILE` | `os.home()`, `fs.home()` y el destino por defecto del instalador. |
 | `TMPDIR` / `TEMP` / `TMP` | Directorio temporal para las respuestas HTTP. |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Los respetan `curl` y `git`. |
+| `SENION_COLOR` | `always`, `never` o `auto`; controla el color de diagnósticos, `color` y `log`. |
+| `NO_COLOR` | Si no está vacía, desactiva el color salvo con `SENION_COLOR=always` o `CLICOLOR_FORCE`. |
+| `CLICOLOR`, `CLICOLOR_FORCE` | `CLICOLOR=0` desactiva; `CLICOLOR_FORCE` distinto de `0` fuerza. |
+| `TERM` | En modo automático, `TERM=dumb` desactiva el color. |
+
+Los diagnósticos del compilador y del runtime se colorean solo cuando stderr es una terminal (o se fuerza el color); al redirigir o en una tubería salen en texto plano. La misma decisión usan `color.*` y `log.*` por flujo.
 
 ## Flujo de trabajo típico
 

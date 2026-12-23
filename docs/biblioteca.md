@@ -1,6 +1,6 @@
 # Biblioteca estándar
 
-La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `crypto`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `fetch`, `ws`, `web`, `url`, `tasks`).
+La biblioteca estándar se instala en cada VM y está disponible sin imports. Está organizada en funciones globales y espacios de nombres (`bin`, `crypto`, `text`, `lists`, `dicts`, `maps`, `json`, `csv`, `math`, `fs`, `path`, `time`, `rand`, `proc`, `os`, `http`, `fetch`, `ws`, `web`, `url`, `tasks`, `color`, `log`, `semver`, `fmt`, `stats`).
 
 Convenciones de esta página:
 
@@ -732,6 +732,134 @@ end)
 echo(url.encode("hola mundo"))       # hola%20mundo
 echo(url.query({q: "senion", page: 2})) # page=2&q=senion
 echo(url.parse_query("a=1&b=hola+mundo"))
+```
+
+## Color y ANSI (`color` / `ansi`)
+
+`ansi` es un alias exacto de `color`. El color se decide por flujo (stdout o stderr) y respeta el entorno:
+
+1. `SENION_COLOR=always|never|auto` tiene la última palabra.
+2. `CLICOLOR_FORCE` con un valor distinto de `0` y vacío fuerza el color.
+3. `NO_COLOR` no vacío y `CLICOLOR=0` lo desactivan.
+4. En modo automático solo se colorea si el flujo es una terminal y `TERM` no es `dumb`.
+
+Las funciones de pintado aceptan un último argumento booleano opcional; sin él usan la decisión automática de stdout. Así, la salida redirigida o en tuberías queda en texto plano.
+
+| Función | Descripción |
+| --- | --- |
+| `color.enabled()` / `color.is_tty()` | Indica si stdout recibe color. |
+| `color.stderr_enabled()` | Indica si stderr recibe color (lo usa `log`). |
+| `color.style(texto, estilos, activo?)` | Aplica un estilo o una lista de estilos: `bold`, `dim`, `italic`, `underline`, `inverse`, `strike`, colores con nombre (`red`, `bright_blue`, `gray`…), `bg:blue`, `#rrggbb`, `rgb(r, g, b)` o un índice 0–255. Alias: `paint`, `apply`. |
+| `color.rgb(texto, r, g, b, activo?)` | Color verdadero de 24 bits. |
+| `color.strip(texto)` / `color.plain(texto)` | Elimina secuencias ANSI. |
+| `color.width(texto)` | Cuenta caracteres visibles sin ANSI (no celdas de terminal para glifos anchos). |
+| `color.black` … `color.white`, `color.gray` | Atajos de color; alias `magenta`/`purple`. |
+| `color.bold(texto, activo?)`, `color.dim`, `color.italic`, `color.underline`, `color.inverse`, `color.strike` | Atajos de atributos. |
+
+```senion
+plano := color.red("error", false)
+assert(plano == "error")
+pintado := color.red("error", true)
+assert(pintado == "\u{1b}[31merror\u{1b}[0m")
+assert(color.strip(pintado) == "error")
+assert(color.width(pintado) == 5)
+assert(color.style("x", ["bold", "red"], true) == "\u{1b}[1;31mx\u{1b}[0m")
+assert(color.rgb("x", 255, 0, 0, true) == "\u{1b}[38;2;255;0;0mx\u{1b}[0m")
+```
+
+## Registro (`log`)
+
+Escribe a **stderr** con niveles `trace`, `debug`, `info`, `warn`, `error` y `fatal`. El nivel mínimo es `info` por defecto y se guarda por VM.
+
+| Función | Descripción |
+| --- | --- |
+| `log.trace(msg, campos?, opciones?)` … `log.fatal(...)` | Emite en el nivel indicado; `warn` también acepta `warning`. |
+| `log.log(nivel, msg, campos?, opciones?)` / `log.emit(...)` | Emite con nivel dinámico (texto o entero 0–5). |
+| `log.format(nivel, msg, campos?, opciones?)` | Devuelve la línea formateada sin escribirla. |
+| `log.set_level(nivel)` | Cambia el nivel mínimo; devuelve el nombre normalizado. |
+| `log.level()` | Nivel mínimo actual. |
+| `log.enabled(nivel)` | Indica si ese nivel se emitiría. |
+| `log.levels()` | Lista ordenada de nombres de nivel. |
+
+`campos` es un mapa opcional que se imprime como `clave=valor` en orden de clave; los textos con espacios se entrecomillan. `opciones` admite `{time: bool, color: bool | "auto" | "always" | "never"}`. Por defecto incluye marca de tiempo UTC y decide el color según stderr. El nivel se muestra en una etiqueta de cinco caracteres (`INFO `, `WARN `, `ERROR`) coloreada si el color está activo.
+
+```senion
+log.set_level("warn")
+assert(log.level() == "warn")
+assert(log.enabled("error"))
+assert(not log.enabled("info"))
+assert(log.format("error", "fallo", {codigo: 42}, {time: false}) == "ERROR fallo codigo=42")
+assert(log.format("info", "hola", nil, {time: false}) == "INFO  hola")
+log.set_level("info")
+log.info("servidor listo", {puerto: 8080})
+```
+
+## Versiones semánticas (`semver`)
+
+Implementa SemVer 2.0 con rangos al estilo npm. La metadata de build se conserva al mostrar pero se ignora al comparar.
+
+| Función | Descripción |
+| --- | --- |
+| `semver.parse(texto)` | Devuelve `{major, minor, patch, prerelease, build, text}`; acepta prefijo `v`. |
+| `semver.valid(texto)` | Comprueba si es una versión completa válida. |
+| `semver.compare(a, b)` | `-1`, `0` o `1` siguiendo el orden SemVer (un prerelease es menor que su versión estable). |
+| `semver.satisfies(version, rango)` | Evalúa requisitos: exactos, `>=`, `>`, `<=`, `<`, `!=`, `^`, `~`, `~>`, comodines `x`/`*`, rangos con guion `1.2 - 1.4`, uniones `||` y comparadores separados por espacios o comas. |
+| `semver.sort(lista)` | Ordena textos de versión y conserva el texto original. |
+| `semver.bump(version, parte)` | Sube `major`, `minor`, `patch` o `release`/`stable` (quita prerelease y build). `patch` sobre un prerelease solo lo libera (`1.0.0-beta.9` → `1.0.0`). |
+
+```senion
+assert(semver.valid("1.2.3-beta.1"))
+assert(semver.compare("1.2.3-alpha", "1.2.3") == -1)
+assert(semver.satisfies("1.2.3", "^1.2.0"))
+assert(not semver.satisfies("2.0.0", "^1.2.0"))
+assert(semver.sort(["2.0.0", "1.0.0", "1.1.0-beta"]) == ["1.0.0", "1.1.0-beta", "2.0.0"])
+assert(semver.bump("1.2.3", "patch") == "1.2.4")
+```
+
+## Formato legible (`fmt`)
+
+| Función | Descripción |
+| --- | --- |
+| `fmt.bytes(n, binario?)` | Tamaño con unidades; binario (1024, `KiB`) por defecto, decimal (1000, `kB`) con `false`. |
+| `fmt.duration(ms)` | Duración legible: `ms`, `s`, `m`, `h` o `d`, con hasta dos unidades. |
+| `fmt.number(n, separador?)` | Agrupa la parte entera cada tres dígitos; separador `,` por defecto. |
+| `fmt.ordinal(n)` | Ordinal inglés: `1st`, `2nd`, `3rd`, `4th`, `11th`. |
+| `fmt.plural(n, singular, plural?)` | Devuelve singular si `abs(n) == 1`; si no, el plural indicado o `singular + "s"`. |
+| `fmt.percent(proporción, decimales?)` | Multiplica por 100 y añade `%`; sin decimales explícitos recorta el `.0`. |
+
+```senion
+assert(fmt.bytes(1536) == "1.5 KiB")
+assert(fmt.bytes(1536, false) == "1.5 kB")
+assert(fmt.duration(90000) == "1 m 30 s")
+assert(fmt.number(1234567) == "1,234,567")
+assert(fmt.ordinal(22) == "22nd")
+assert(fmt.plural(2, "archivo") == "archivos")
+assert(fmt.percent(0.25) == "25%")
+```
+
+## Estadística descriptiva (`stats`)
+
+Todas las funciones aceptan una lista o cualquier iterable de números finitos; rechazan listas vacías y `NaN`/infinito.
+
+| Función | Descripción |
+| --- | --- |
+| `stats.mean(valores)` / `stats.average(valores)` | Media aritmética. |
+| `stats.median(valores)` | Mediana; interpola la media de los dos centrales si hay un número par. |
+| `stats.variance(valores, muestra?)` | Varianza poblacional por defecto; con `true`, varianza muestral (n−1). |
+| `stats.stddev(valores, muestra?)` | Raíz cuadrada de la varianza correspondiente. |
+| `stats.percentile(valores, p)` | Percentil 0–100 con interpolación lineal entre valores ordenados. |
+| `stats.range(valores)` | `max − min`. |
+| `stats.summary(valores)` | Mapa `{count, min, max, sum, mean, median, variance, stddev}`. |
+
+```senion
+valores := [1, 2, 3, 4]
+assert(stats.mean(valores) == 2.5)
+assert(stats.median(valores) == 2.5)
+assert(stats.percentile(valores, 50) == 2.5)
+assert(stats.range(valores) == 3)
+resumen := stats.summary(valores)
+assert(resumen.count == 4)
+assert(resumen.variance == 1.25)
 ```
 
 ## Límites y notas

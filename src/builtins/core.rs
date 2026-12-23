@@ -381,7 +381,13 @@ fn b_test(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
             Err(error) => {
                 vm.tests.failed += 1;
                 println!("  FAIL {name}");
-                println!("{}", indent(&error.render(&vm.sources), "       "));
+                println!(
+                    "{}",
+                    indent(
+                        &error.render_styled(&vm.sources, crate::style::stdout_enabled()),
+                        "       "
+                    )
+                );
                 vm.tests.failures.push((name, error.into_message()));
             }
         }

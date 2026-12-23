@@ -1,6 +1,6 @@
 # Documentación de Senion
 
-Bienvenido a la documentación de **Senion 1.0.0-beta.8**, un lenguaje de scripting pequeño y orientado a pipelines para bots, APIs y automatización.
+Bienvenido a la documentación de **Senion 1.0.0-beta.9**, un lenguaje de scripting pequeño y orientado a pipelines para bots, APIs y automatización.
 
 Esta carpeta usa rutas del repositorio (`docs/...`, `src/...`, `examples/...`). Si descargaste el zip de distribución y lo descomprimiste, esas rutas están dentro de la carpeta `senion/`; no son rutas internas de un archivo comprimido. Puedes leer los documentos directamente en GitHub o en tu editor.
 
@@ -16,8 +16,8 @@ Esta carpeta usa rutas del repositorio (`docs/...`, `src/...`, `examples/...`). 
 | Documento | Contenido |
 | --- | --- |
 | [El lenguaje](lenguaje.md) | Guía completa del lenguaje y su semántica. |
-| [Biblioteca estándar](biblioteca.md) | Funciones globales, espacios de nombres, HTTP, web, JSON, CSV y sistema. |
-| [CLI](cli.md) | `run`, `-e`, `-`, `check`, `test`, `repl`, proyectos y paquetes. |
+| [Biblioteca estándar](biblioteca.md) | Funciones globales, espacios de nombres, HTTP, web, JSON, CSV, sistema, color, log, semver, fmt y stats. |
+| [CLI](cli.md) | `run`, `-e`, `-`, `check`, `test`, `repl`, proyectos, paquetes, sintaxis y color. |
 | [Paquetes y GitHub](paquetes.md) | Publicar, instalar y resolver paquetes con `sen_modules/`. |
 | [Pruebas](pruebas.md) | `test()`, `assert`, descubrimiento y CI. |
 | [Rendimiento](rendimiento.md) | Objetivos, cómo medir y qué vigila la CI. |
@@ -43,7 +43,7 @@ arquitectura → pruebas → CONTRIBUTING.md
 
 ## Estado y compatibilidad
 
-- Versión del lenguaje: `1.0.0-beta.8` (beta, no estable).
+- Versión del lenguaje: `1.0.0-beta.9` (beta, no estable).
 - Extensión de código: `.sen`.
 - Artefactos: solo el texto `.sen`; sin `.senc`, cachés ni formatos binarios.
 - Binario: `sen`, sin dependencias en tiempo de ejecución.

@@ -18,6 +18,7 @@ Después, en una terminal nueva si el instalador tuvo que añadir la carpeta al 
 
 ```bash
 sen run archivo.sen
+sen syntax install        # resaltado opcional para nano y Vim/Neovim
 ```
 
 ## Qué hace el instalador
@@ -48,7 +49,7 @@ En Windows instala en `%LOCALAPPDATA%\Programs\senion` y modifica el `PATH` del 
 | `SENION_FORCE_BUILD=1` | Compila con Cargo desde el árbol actual. |
 
 ```bash
-SENION_VERSION=1.0.0-beta.8 sh install.sh
+SENION_VERSION=1.0.0-beta.9 sh install.sh
 SENION_INSTALL_DIR="$HOME/bin" sh install.sh
 ```
 
@@ -81,7 +82,16 @@ sen uninstall    # elimina el binario y el bloque de PATH
 
 `sen upgrade` descarga `install.sh` (o `install.ps1`), `SHA256SUMS` y su firma, **verifica la firma y el hash del propio instalador** con la clave pública embebida en el binario y solo entonces lo ejecuta.
 
-`sen uninstall` no borra proyectos ni `sen_modules/`. En Windows, el binario se elimina cuando termina el proceso.
+`sen uninstall` no borra proyectos ni `sen_modules/`. También elimina los archivos y el bloque de configuración creados por `sen syntax install` si siguen intactos. En Windows, el binario se elimina cuando termina el proceso.
+
+Para el resaltado de sintaxis en editores de terminal (nano y Vim/Neovim):
+
+```bash
+sen syntax install        # todos los editores compatibles
+sen syntax install nano   # solo nano
+sen syntax install vim    # solo Vim/Neovim
+sen syntax status
+```
 
 ## Desde el código fuente
 
@@ -119,7 +129,7 @@ sen doctor
 sen -e 'echo("hola")'
 ```
 
-`sen doctor` comprueba la plataforma, el ejecutable, el directorio de trabajo, `git`, `curl`, el shell, la escritura en el directorio temporal y una ejecución de prueba del compilador y la VM.
+`sen doctor` comprueba la plataforma, el ejecutable, el directorio de trabajo, `git`, `curl`, el shell, la escritura en el directorio temporal, una ejecución de prueba del compilador y la VM, y el estado del resaltado de sintaxis instalado.
 
 ### Firma de releases
 

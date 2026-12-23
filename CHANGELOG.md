@@ -2,6 +2,26 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.9] — 2026-12-23
+
+Novena beta pública. Añade salida con color, bibliotecas nativas de registro y utilidades, diagnósticos coloreados y resaltado de sintaxis para nano y Vim/Neovim.
+
+### Añadido
+
+- **Biblioteca `color` (alias `ansi`):** `enabled`/`is_tty`, `stderr_enabled`, `style`/`paint`/`apply` con atributos, colores con nombre, `bright_*`, fondos, `#rrggbb`, `rgb(...)` e índices 256; atajos por color y atributo; `rgb`; `strip`/`plain` y `width`.
+- **Biblioteca `log`:** niveles `trace`, `debug`, `info`, `warn`, `error` y `fatal` con umbral por VM (`set_level`, `level`, `enabled`, `levels`); escritura a stderr con marca de tiempo UTC, etiqueta de nivel coloreada, campos `clave=valor` opcionales y `log.format` determinista. Opciones `{time, color}` y alias `log.log`/`log.emit` y `warn`/`warning`.
+- **Biblioteca `semver`:** `parse`, `valid`, `compare`, `satisfies`, `sort` y `bump` con SemVer 2.0, prereleases, `^`, `~`, `~>`, comodines, rangos con guion, `||` y comparadores múltiples.
+- **Biblioteca `fmt`:** `bytes` (binario/decimal), `duration`, `number`, `ordinal`, `plural` y `percent`.
+- **Biblioteca `stats`:** `mean`/`average`, `median`, `variance` (poblacional o muestral), `stddev`, `percentile` con interpolación, `range` y `summary`.
+- **Estilo ANSI compartido (`src/style.rs`):** resolución por flujo con `SENION_COLOR=always|never|auto`, `CLICOLOR_FORCE`, `NO_COLOR`, `CLICOLOR=0`, `TERM=dumb` y detección de TTY. Los diagnósticos de compilación, runtime y carga se colorean en stderr solo cuando corresponde, y quedan planos al redirigir.
+- **Resaltado de sintaxis:** archivos embebidos para GNU nano (`syntax/nano/senion.nanorc`) y Vim/Neovim (`syntax/vim/`), con `sen syntax install [nano|vim|all]`, `status`, `show` y `uninstall`. La instalación es idempotente y preserva el resto de la configuración; `sen doctor` informa del estado y `sen uninstall` limpia lo instalado.
+- Pruebas: `tests/color.test.sen`, `tests/log.test.sen`, `tests/semver.test.sen`, `tests/fmt.test.sen`, `tests/stats.test.sen`, pruebas unitarias de `style`, `syntax`, `logging`, `semver`, `fmt`, `stats` y diagnósticos, y `tools/test_syntax.py` (instalación aislada, idempotencia, desinstalación y color forzado/desactivado). Nuevo ejemplo `examples/logging.sen`.
+
+### Cambiado
+
+- Versión `1.0.0-beta.9` en `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, README y documentación.
+- Documentación de las nuevas bibliotecas, del comando `sen syntax`, de las variables de color y del resaltado de sintaxis; `Makefile dist` incluye `syntax/` y la CI ejecuta `tools/test_syntax.py`.
+
 ## [1.0.0-beta.8] — 2026-12-16
 
 Octava beta pública. Corrige los puntos que el usuario reabrió tras beta.7: literales a medio construir en el colector, rendimiento del binario musl publicado, errores 413, `m.f?.(1)` y documentación desactualizada.

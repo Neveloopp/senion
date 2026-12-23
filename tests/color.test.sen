@@ -1,0 +1,22 @@
+test("color pinta solo cuando se pide", fn()
+    assert(color.red("hola", false) == "hola")
+    assert(color.red("hola", true) == "\u{1b}[31mhola\u{1b}[0m")
+    assert(color.bold("x", true) == "\u{1b}[1mx\u{1b}[0m")
+    assert(color.style("x", "bold red", true) == "\u{1b}[1;31mx\u{1b}[0m")
+    assert(color.rgb("x", 255, 0, 0, true) == "\u{1b}[38;2;255;0;0mx\u{1b}[0m")
+end)
+
+test("color acepta listas de estilos", fn()
+    assert(color.style("x", ["bold", "red"], true) == "\u{1b}[1;31mx\u{1b}[0m")
+end)
+
+test("color quita ANSI y mide el ancho visible", fn()
+    pintado := "\u{1b}[1;31mhola\u{1b}[0m"
+    assert(color.strip(pintado) == "hola")
+    assert(color.plain(pintado) == "hola")
+    assert(color.width(pintado) == 4)
+end)
+
+test("ansi es un alias de color", fn()
+    assert(ansi.green("ok", true) == "\u{1b}[32mok\u{1b}[0m")
+end)

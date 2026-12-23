@@ -9,6 +9,7 @@ use senion::loader;
 use senion::parser;
 use senion::pkg;
 use senion::release;
+use senion::syntax;
 use senion::vm::Vm;
 
 // musl's general-purpose allocator dominates allocation-heavy Senion programs.
@@ -40,6 +41,9 @@ Projects and GitHub packages:
   sen search <query>               Search GitHub for packages
 
 Utilities:
+  sen syntax install [nano|vim|all]
+                                   Install syntax highlighting for nano/Vim
+  sen syntax status                Show syntax highlighting status
   sen doctor                       Check the installation
   sen upgrade                      Install the latest release
   sen verify-release <SHA256SUMS> [firma]
@@ -96,6 +100,7 @@ fn run_cli() -> ExitCode {
         "remove" | "rm" => cmd_remove(rest),
         "list" | "deps" => cmd_list(rest),
         "search" => cmd_search(rest),
+        "syntax" => cmd_syntax(rest),
         "doctor" => cmd_doctor(rest),
         "upgrade" => cmd_upgrade(rest),
         "verify-release" => cmd_verify_release(rest),
@@ -205,7 +210,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     let loaded = match loader::load_program(&path) {
         Ok(loaded) => loaded,
         Err(error) => {
-            eprint!("{}", error.render());
+            eprint!("{}", error.render_colored());
             return Ok(1);
         }
     };
@@ -220,7 +225,7 @@ fn cmd_eval(args: &[String]) -> Result<i32, String> {
     let loaded = match loader::load_source("<eval>", code, &cwd) {
         Ok(loaded) => loaded,
         Err(error) => {
-            eprint!("{}", error.render());
+            eprint!("{}", error.render_colored());
             return Ok(1);
         }
     };
@@ -236,7 +241,7 @@ fn cmd_stdin(args: &[String]) -> Result<i32, String> {
     let loaded = match loader::load_source("<stdin>", &text, &cwd) {
         Ok(loaded) => loaded,
         Err(error) => {
-            eprint!("{}", error.render());
+            eprint!("{}", error.render_colored());
             return Ok(1);
         }
     };
@@ -253,7 +258,7 @@ fn run_loaded(
     let image = match compiler::compile_program(&loaded.program, loaded.sources.clone(), false) {
         Ok(image) => image,
         Err(diagnostic) => {
-            eprint!("{}", loaded.sources.render(&diagnostic));
+            eprint!("{}", loaded.sources.render_colored(&diagnostic));
             return Ok(1);
         }
     };
@@ -263,7 +268,7 @@ fn run_loaded(
     match vm.run_image_with_main(image) {
         Ok(_) => Ok(0),
         Err(error) => {
-            eprint!("{}", error.render(&vm.sources));
+            eprint!("{}", error.render_colored(&vm.sources));
             Ok(1)
         }
     }
@@ -287,7 +292,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
                 let loaded = match loader::load_program(file) {
                     Ok(loaded) => loaded,
                     Err(error) => {
-                        eprint!("{}", error.render());
+                        eprint!("{}", error.render_colored());
                         failed += 1;
                         continue;
                     }
@@ -295,7 +300,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
                 match compiler::compile_program(&loaded.program, loaded.sources.clone(), false) {
                     Ok(_) => println!("ok {}", file.display()),
                     Err(diagnostic) => {
-                        eprint!("{}", loaded.sources.render(&diagnostic));
+                        eprint!("{}", loaded.sources.render_colored(&diagnostic));
                         failed += 1;
                     }
                 }
@@ -312,7 +317,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
         let loaded = match loader::load_source("<stdin>", &text, &cwd) {
             Ok(loaded) => loaded,
             Err(error) => {
-                eprint!("{}", error.render());
+                eprint!("{}", error.render_colored());
                 return Ok(1);
             }
         };
@@ -322,7 +327,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
                 Ok(0)
             }
             Err(diagnostic) => {
-                eprint!("{}", loaded.sources.render(&diagnostic));
+                eprint!("{}", loaded.sources.render_colored(&diagnostic));
                 Ok(1)
             }
         }
@@ -333,7 +338,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
         let loaded = match loader::load_program(&path) {
             Ok(loaded) => loaded,
             Err(error) => {
-                eprint!("{}", error.render());
+                eprint!("{}", error.render_colored());
                 return Ok(1);
             }
         };
@@ -343,7 +348,7 @@ fn cmd_check(args: &[String]) -> Result<i32, String> {
                 Ok(0)
             }
             Err(diagnostic) => {
-                eprint!("{}", loaded.sources.render(&diagnostic));
+                eprint!("{}", loaded.sources.render_colored(&diagnostic));
                 Ok(1)
             }
         }
@@ -434,7 +439,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         let loaded = match loader::load_program(file) {
             Ok(loaded) => loaded,
             Err(error) => {
-                eprint!("{}", error.render());
+                eprint!("{}", error.render_colored());
                 failed += 1;
                 runtime_errors += 1;
                 continue;
@@ -444,7 +449,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         {
             Ok(image) => image,
             Err(diagnostic) => {
-                eprint!("{}", loaded.sources.render(&diagnostic));
+                eprint!("{}", loaded.sources.render_colored(&diagnostic));
                 failed += 1;
                 runtime_errors += 1;
                 continue;
@@ -456,7 +461,7 @@ fn cmd_test(args: &[String]) -> Result<i32, String> {
         match vm.run_image_with_main(image) {
             Ok(_) => {}
             Err(error) => {
-                eprint!("{}", error.render(&vm.sources));
+                eprint!("{}", error.render_colored(&vm.sources));
                 runtime_errors += 1;
             }
         }
@@ -541,7 +546,7 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
                 continue;
             }
             Err(diagnostic) => {
-                eprint!("{}", sources.render(&diagnostic));
+                eprint!("{}", sources.render_colored(&diagnostic));
                 buffer.clear();
                 continuation = false;
                 continue;
@@ -550,7 +555,7 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
         let image = match compiler::compile_program(&program, sources.clone(), true) {
             Ok(image) => image,
             Err(diagnostic) => {
-                eprint!("{}", sources.render(&diagnostic));
+                eprint!("{}", sources.render_colored(&diagnostic));
                 buffer.clear();
                 continuation = false;
                 continue;
@@ -562,7 +567,7 @@ fn cmd_repl(args: &[String]) -> Result<i32, String> {
                     println!("{}", value.inspect());
                 }
             }
-            Err(error) => eprint!("{}", error.render(&vm.sources)),
+            Err(error) => eprint!("{}", error.render_colored(&vm.sources)),
         }
         buffer.clear();
         continuation = false;
@@ -676,6 +681,135 @@ fn cmd_search(args: &[String]) -> Result<i32, String> {
     Ok(0)
 }
 
+fn syntax_home() -> Result<PathBuf, String> {
+    syntax::home_dir().ok_or_else(|| "error: HOME (or USERPROFILE) is not set".to_string())
+}
+
+fn syntax_targets(args: &[String], command: &str) -> Result<(bool, bool), String> {
+    let mut nano = false;
+    let mut vim = false;
+    let mut explicit = false;
+    for arg in args {
+        match arg.as_str() {
+            "nano" | "--nano" => {
+                nano = true;
+                explicit = true;
+            }
+            "vim" | "nvim" | "--vim" | "--nvim" => {
+                vim = true;
+                explicit = true;
+            }
+            "all" | "--all" => {
+                nano = true;
+                vim = true;
+                explicit = true;
+            }
+            other => {
+                return Err(format!(
+                    "error: unknown syntax target `{other}`\n\nUsage: sen syntax {command} [nano|vim|all]"
+                ))
+            }
+        }
+    }
+    if !explicit {
+        nano = true;
+        vim = true;
+    }
+    Ok((nano, vim))
+}
+
+fn cmd_syntax(args: &[String]) -> Result<i32, String> {
+    let Some(command) = args.first().map(String::as_str) else {
+        return cmd_syntax(&["status".to_string()]);
+    };
+    let rest = &args[1..];
+    match command {
+        "status" => {
+            if !rest.is_empty() {
+                return usage("usage: sen syntax status");
+            }
+            let home = syntax_home()?;
+            let status = syntax::status(&home);
+            println!("syntax highlighting");
+            println!(
+                "  nano             {}",
+                if status.nano() {
+                    "installed"
+                } else {
+                    "not installed"
+                }
+            );
+            println!(
+                "  vim / neovim     {}",
+                if status.vim() {
+                    "installed"
+                } else {
+                    "not installed"
+                }
+            );
+            if !status.nano() || !status.vim() {
+                println!("\nRun `sen syntax install` to install the missing files.");
+            }
+            Ok(0)
+        }
+        "install" => {
+            let (nano, vim) = syntax_targets(rest, "install")?;
+            let home = syntax_home()?;
+            let report = syntax::install(&home, nano, vim)?;
+            if let Some(path) = report.nano_asset {
+                println!("Installed nano syntax: {}", path.display());
+            }
+            if let Some(path) = report.nano_rc {
+                println!("Updated nanorc: {}", path.display());
+            }
+            if let Some(path) = report.vim_syntax {
+                println!("Installed Vim syntax: {}", path.display());
+            }
+            if let Some(path) = report.vim_ftdetect {
+                println!("Installed Vim filetype detection: {}", path.display());
+            }
+            if nano && which("nano").is_none() {
+                println!("Note: nano was not found on PATH; the files are ready if you install it later.");
+            }
+            if vim && which("vim").is_none() && which("nvim").is_none() {
+                println!("Note: vim/nvim was not found on PATH; the files are ready if you install it later.");
+            }
+            println!("\nOpen a new nano or Vim session on a .sen file to see the highlighting.");
+            Ok(0)
+        }
+        "show" | "print" => {
+            if rest.len() != 1 {
+                return usage("usage: sen syntax show <nano|vim|vim-ftdetect>");
+            }
+            match rest[0].as_str() {
+                "nano" | "nanorc" => print!("{}", syntax::NANO),
+                "vim" | "vim-syntax" => print!("{}", syntax::VIM_SYNTAX),
+                "vim-ftdetect" | "ftdetect" => print!("{}", syntax::VIM_FTDETECT),
+                other => return usage(&format!("unknown syntax file `{other}`")),
+            }
+            Ok(0)
+        }
+        "uninstall" | "remove" => {
+            if !rest.is_empty() {
+                return usage("usage: sen syntax uninstall");
+            }
+            let home = syntax_home()?;
+            let report = syntax::uninstall(&home)?;
+            if report.removed.is_empty() {
+                println!("Nothing to remove.");
+            } else {
+                for path in report.removed {
+                    println!("Removed {}", path.display());
+                }
+            }
+            Ok(0)
+        }
+        other => usage(&format!(
+            "unknown syntax command `{other}` (use install, status, show or uninstall)"
+        )),
+    }
+}
+
 fn which(program: &str) -> Option<String> {
     let path = std::env::var_os("PATH")?;
     for directory in std::env::split_paths(&path) {
@@ -757,11 +891,14 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
 
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let smoke = (|| -> Result<(), String> {
-        let loaded = loader::load_source("<doctor>", "1 + 1", &cwd).map_err(|e| e.render())?;
+        let loaded =
+            loader::load_source("<doctor>", "1 + 1", &cwd).map_err(|e| e.render_colored())?;
         let image = compiler::compile_program(&loaded.program, loaded.sources, true)
             .map_err(|e| e.message)?;
         let mut vm = Vm::new();
-        let value = vm.run_image(image).map_err(|e| e.render(&vm.sources))?;
+        let value = vm
+            .run_image(image)
+            .map_err(|e| e.render_colored(&vm.sources))?;
         if value.as_int() == Some(2) {
             Ok(())
         } else {
@@ -774,6 +911,27 @@ fn cmd_doctor(args: &[String]) -> Result<i32, String> {
             println!("  runtime          FAILED");
             eprintln!("{error}");
         }
+    }
+    if let Some(home) = syntax::home_dir() {
+        let status = syntax::status(&home);
+        println!(
+            "  syntax nano      {}",
+            if status.nano() {
+                "installed"
+            } else {
+                "not installed"
+            }
+        );
+        println!(
+            "  syntax vim       {}",
+            if status.vim() {
+                "installed"
+            } else {
+                "not installed"
+            }
+        );
+    } else {
+        println!("  syntax           HOME is not set");
     }
     if which("git").is_none() {
         println!("\nNote: install git to use GitHub packages (sen add / sen install).");
@@ -933,6 +1091,13 @@ fn cmd_uninstall(args: &[String]) -> Result<i32, String> {
     }
     let executable = std::env::current_exe()
         .map_err(|error| format!("error: could not locate the sen binary: {error}"))?;
+    if let Some(home) = syntax::home_dir() {
+        if let Ok(report) = syntax::uninstall(&home) {
+            for path in report.removed {
+                println!("Removed {}", path.display());
+            }
+        }
+    }
     #[cfg(unix)]
     {
         for profile in profile_files() {

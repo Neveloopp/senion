@@ -146,6 +146,9 @@ jobs:
       - name: Installer download and uninstall
         run: python3 tools/test_install.py "$SEN"
 
+      - name: Syntax highlighting and coloured diagnostics
+        run: python3 tools/test_syntax.py "$SEN"
+
       - name: Benchmarks
         run: python3 tools/bench.py "$SEN" --python python3
 

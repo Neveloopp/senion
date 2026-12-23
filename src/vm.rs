@@ -26,6 +26,8 @@ pub struct Vm {
     pub tests: TestStats,
     pub program_path: Option<String>,
     pub max_call_depth: usize,
+    /// Minimum severity emitted by the native `log` namespace.
+    pub log_level: u8,
     call_depth: usize,
     current_protos: Rc<Vec<Rc<FunctionProto>>>,
     /// Environments of the active call frames. Used to decide whether a
@@ -87,6 +89,7 @@ impl Vm {
             tests: TestStats::default(),
             program_path: None,
             max_call_depth: 2000,
+            log_level: crate::builtins::logging::DEFAULT_LEVEL,
             call_depth: 0,
             current_protos: Rc::new(Vec::new()),
             active_envs: Vec::new(),

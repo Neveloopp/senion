@@ -1079,7 +1079,7 @@ fn web_serve(vm: &mut Vm, args: &[Value]) -> VResult<Value> {
         })) {
             Ok(Ok(value)) => value,
             Ok(Err(error)) => {
-                eprintln!("{}", error.render(&vm.sources));
+                eprintln!("{}", error.render_colored(&vm.sources));
                 server_error_response()
             }
             Err(_) => {
