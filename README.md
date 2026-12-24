@@ -12,7 +12,7 @@ irm https://github.com/Neveloopp/senion/releases/latest/download/install.ps1 | i
 ```
 
 <p align="center">
-  <img alt="versión" src="https://img.shields.io/badge/senion-1.0.0--beta.10-22D3EE">
+  <img alt="versión" src="https://img.shields.io/badge/senion-1.0.0--beta.11-22D3EE">
   <img alt="licencia" src="https://img.shields.io/badge/licencia-MIT-A3E635">
   <img alt="runtime" src="https://img.shields.io/badge/runtime-sin%20dependencias-0B1220">
   <img alt="artefactos" src="https://img.shields.io/badge/artefactos-sin%20cach%C3%A9-22D3EE">
@@ -44,7 +44,7 @@ La atribución debe aparecer en las copias y redistribuciones, incluida la docum
 - **Pipeline-first.** `datos |> filter(...) |> map(...) |> reduce(...)` expresa transformaciones de izquierda a derecha, sin anidar llamadas.
 - **Ejecución directa.** `sen app.sen` o `sen run app.sen` ejecutan el código sin generar `.senc`, cachés ni ningún otro artefacto. Lo único que existe es el texto `.sen`.
 - **Biblioteca integrada.** Texto, listas, mapas, JSON, CSV, matemáticas, sistema de archivos, fechas, aleatoriedad, procesos, HTTP cliente nativo con TLS, servidor HTTP, URLs, color/ANSI, registro con niveles, versiones semánticas, formato legible y estadística descriptiva.
-- **HTTP sin dependencias externas.** `http.*` y `fetch.*` comparten un cliente HTTP/1.1 nativo (sockets propios + `rustls`): todos los métodos, JSON, bytes, formularios, multipart en streaming, descargas por bloques, proxies, redirecciones, chunked, CA personalizada y mTLS. No necesitan `curl`.
+- **HTTP sin dependencias externas.** `http.*` y `fetch.*` comparten un cliente HTTP/1.1 nativo (sockets propios + `rustls`): todos los métodos, JSON, bytes, formularios, multipart en streaming, descargas por bloques, proxies, redirecciones, chunked, gzip/deflate, CA personalizada, mTLS y keep-alive con reutilización de conexiones. No necesitan `curl`.
 - **Diagnósticos legibles.** Los errores de compilación y runtime se colorean en terminal y quedan en texto plano al redirigir; `SENION_COLOR`, `NO_COLOR` y `CLICOLOR*` controlan el comportamiento.
 - **Resaltado de sintaxis.** `sen syntax install` instala archivos embebidos para nano y Vim/Neovim con detección de `.sen`.
 - **Bots y APIs sin frameworks.** `web.serve(...)` y `http.*` permiten escribir un webhook o una API completa en un archivo.
@@ -68,7 +68,7 @@ El instalador descarga el binario de la release que corresponde a tu plataforma,
 ### Desde el zip de distribución
 
 ```bash
-unzip senion-1.0.0-beta.10.zip
+unzip senion-1.0.0-beta.11.zip
 cd senion
 ./install.sh
 sen doctor
@@ -229,7 +229,7 @@ El servidor HTTP acepta conexiones, lee y escribe en hilos de trabajo, pero ejec
 
 ## Estado del proyecto
 
-Senion **1.0.0-beta.10** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `http` y `fetch` (HTTP/1.1 y TLS propios, sin `curl`), `ws` (WebSocket), `regex`, `tasks` (VMs aisladas con canales), `color`/`ansi`, `log`, `semver`, `fmt` y `stats`, además de diagnósticos coloreados y resaltado de sintaxis para nano y Vim/Neovim. Los objetivos de arranque, memoria y velocidad se aplican como presupuestos en [`tools/bench.py`](tools/bench.py) sobre el binario musl publicado: tiempos ≤3× CPython 3.13, «hola mundo» ≤6 MiB de RSS y binario ≤8 MiB con TLS. Los números están en [`docs/rendimiento.md`](docs/rendimiento.md) y [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
+Senion **1.0.0-beta.11** es una beta pública en desarrollo. **No está listo para producción:** la lista viva de hallazgos abiertos y su estado está en [`docs/PROGRESO.md`](docs/PROGRESO.md). Ya incluye `bytes`, respuestas binarias, descarga por streaming, `multipart/form-data`, y módulos nativos `crypto`, `http` y `fetch` (HTTP/1.1 y TLS propios, sin `curl`), `ws` (WebSocket), `regex`, `tasks` (VMs aisladas con canales), `color`/`ansi`, `log`, `semver`, `fmt` y `stats`, además de diagnósticos coloreados y resaltado de sintaxis para nano y Vim/Neovim. Los objetivos de arranque, memoria y velocidad se aplican como presupuestos en [`tools/bench.py`](tools/bench.py) sobre el binario musl publicado: tiempos ≤3× CPython 3.13, «hola mundo» ≤6 MiB de RSS y binario ≤8 MiB con TLS. Los números están en [`docs/rendimiento.md`](docs/rendimiento.md) y [`docs/arquitectura.md`](docs/arquitectura.md#rendimiento-y-recursos).
 
 - código fuente `.sen` en texto; sin `.senc`, cachés ni formatos binarios propios;
 - compilación a bytecode en memoria y ejecución directa con `sen run` o `sen archivo.sen`;
@@ -242,7 +242,7 @@ El proyecto es deliberadamente pequeño. Las contribuciones que mantengan el nú
 
 ## English
 
-**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.10`, not a stable release.
+**Senion is a small, pipeline-first scripting language for bots, APIs and automation.** It ships as a single `sen` binary with a Rust compiler/VM, no runtime dependencies, no cache or binary artifacts, a batteries-included standard library, and GitHub as the package registry. This is `1.0.0-beta.11`, not a stable release.
 
 ```bash
 git clone https://github.com/Neveloopp/senion.git

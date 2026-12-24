@@ -2,6 +2,26 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.11] — 2026-12-23
+
+Undécima beta pública. Mejora la latencia del cliente HTTP con keep-alive real y añade compresión transparente; se reverifica el colector de ciclos con el binario nuevo.
+
+### Añadido
+
+- **Keep-alive y pool de conexiones:** `http.*` y `fetch.*` envían `Connection: keep-alive` y reutilizan conexiones HTTP y TLS (también a través de proxy) desde un pool por hilo: máximo 8 conexiones, hasta 2 por clave (esquema, host, puerto, proxy y configuración TLS) y 30 s de inactividad. Un `getUpdates` seguido de `sendMessage` al mismo origen ya no repite DNS, TCP ni handshake TLS. Las respuestas `Connection: close`, `HTTP/1.0` sin keep-alive y las delimitadas por cierre no vuelven al pool. Si una conexión ociosa falla al reutilizarse, las peticiones idempotentes se reintentan una vez con conexión nueva.
+- **Compresión HTTP:** negociación automática con `Accept-Encoding: gzip, deflate` (sobrescribible con cabecera propia, p. ej. `identity`), descompresión transparente de `gzip`/`x-gzip` y `deflate` en respuestas en memoria y en `download` en streaming. Las cabeceras `Content-Encoding` se conservan; `body` y `body_bytes` contienen el cuerpo ya descomprimido. Añadida la dependencia `flate2` (backend Rust puro `miniz_oxide`).
+- **Pruebas HTTP:** `tools/test_http.py` comprueba con un servidor persistente que 4 peticiones seguidas (incluyendo `http` y `fetch`) usan una sola conexión TCP, que `Connection: close` fuerza otra, que una conexión cerrada sin avisar se reintenta para un `GET`, la compresión gzip/deflate con y sin chunked y la descarga descomprimida en streaming.
+
+### Verificado
+
+- **Latencia HTTP:** medición local HTTPS con CA propia y 50 `http.get_json` seguidos al mismo origen: beta.10 sin pool 125,3 ms (2,51 ms/petición, 50 conexiones TLS); beta.11 con keep-alive 56,4 ms (1,13 ms/petición, 1 conexión TLS).
+- **Colector de ciclos (B-01):** la corrección ya estaba en beta.8 (`268c22c` y `d6ab28d`); beta.9/10 no necesitaban cambios en `vm.rs`/`core.rs`. Medido con el binario publicado de beta.10 con `map`/`filter`/`reduce` creando cierres capturados: N=20 000 (0,54 s, 13,6 MiB RSS), N=50 000 (3,2 s, 22,5 MiB) y N=100 000 (12,8 s, 40,2 MiB), con resultado correcto y sin `undefined name`; `tools/test_gc.py` (1000/5000/20000) pasa con el binario nuevo. El colector no añade coste apreciable frente a `SENION_NO_CYCLE_COLLECT=1`.
+
+### Cambiado
+
+- Versión `1.0.0-beta.11` en `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, README y documentación.
+- Documentación de keep-alive, compresión y pool de conexiones en biblioteca, arquitectura, pruebas y README.
+
 ## [1.0.0-beta.10] — 2026-12-23
 
 Décima beta pública. `http.*` deja de depender de `curl` y pasa a usar un cliente HTTP/1.1 nativo compartido con `fetch.*`; la CLI (`sen search`, `sen upgrade`) también usa ese cliente.

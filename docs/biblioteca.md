@@ -490,7 +490,7 @@ Espacio `os`:
 
 ## HTTP cliente nativo (`http` y `fetch`)
 
-`http.*` y `fetch.*` usan el mismo motor HTTP/1.1 **nativo**: abren el socket TCP, negocian TLS con `rustls` y el proveedor puro de RustCrypto, validan certificados con `webpki-roots` y no lanzan `curl` ni ningún otro proceso. Soportan `http://` y `https://`, todos los métodos HTTP estándar (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` y cualquier método válido con `request`), redirecciones, proxies, `Content-Length`, `Transfer-Encoding: chunked`, formularios, JSON, bytes, `multipart/form-data` y descargas en streaming.
+`http.*` y `fetch.*` usan el mismo motor HTTP/1.1 **nativo**: abren el socket TCP, negocian TLS con `rustls` y el proveedor puro de RustCrypto, validan certificados con `webpki-roots` y no lanzan `curl` ni ningún otro proceso. Soportan `http://` y `https://`, todos los métodos HTTP estándar (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` y cualquier método válido con `request`), redirecciones, proxies, `Content-Length`, `Transfer-Encoding: chunked`, compresión `gzip`/`deflate`, formularios, JSON, bytes, `multipart/form-data`, descargas en streaming y **keep-alive con reutilización de conexiones**.
 
 | Función | Descripción |
 | --- | --- |
@@ -508,13 +508,13 @@ Espacio `os`:
 | `http.post_multipart(url, campos, archivos?, opciones?)` | POST `multipart/form-data` y respuesta de texto. |
 | `http.post_form(url, campos, opciones?)` | POST `application/x-www-form-urlencoded` a partir de un mapa. |
 
-`fetch.*` expone exactamente las mismas funciones con los mismos argumentos (`fetch.get`, `fetch.post_multipart`, `fetch.download`, `fetch.put_json`, etc.). Además de los campos de `http.*`, sus respuestas incluyen `body_bytes` (cuerpo original), `url` (URL final tras redirecciones), `header_values` (todas las apariciones de cada cabecera, en orden) y `cookies` (valores de `Set-Cookie`, en orden).
+`fetch.*` expone exactamente las mismas funciones con los mismos argumentos (`fetch.get`, `fetch.post_multipart`, `fetch.download`, `fetch.put_json`, etc.). Además de los campos de `http.*`, sus respuestas incluyen `body_bytes` (cuerpo recibido, ya descomprimido), `url` (URL final tras redirecciones), `header_values` (todas las apariciones de cada cabecera, en orden) y `cookies` (valores de `Set-Cookie`, en orden).
 
 ### Opciones
 
 `{headers: {}, query: {}, timeout: segundos, proxy: ..., tls: ..., body: "..."}`
 
-- `headers` es un mapa de cabeceras; se validan nombres y valores (sin CR/LF) antes de abrir el socket. `Content-Type` se añade por defecto según la función si no lo indicas. `Host`, `Content-Length`, `Transfer-Encoding` y `Connection` los controla el cliente.
+- `headers` es un mapa de cabeceras; se validan nombres y valores (sin CR/LF) antes de abrir el socket. `Content-Type` se añade por defecto según la función si no lo indicas. `Host`, `Content-Length`, `Transfer-Encoding` y `Connection` los controla el cliente (`Connection: keep-alive`). Si no indicas `Accept-Encoding`, se envía `gzip, deflate`; puedes pasar `Accept-Encoding: identity` para desactivarlo.
 - `query` añade pares a la query string con codificación porcentual.
 - `body` acepta texto o `bytes` y se usa en `request` y en las funciones sin cuerpo explícito; en las que reciben cuerpo como argumento, ese argumento tiene prioridad.
 - `timeout` (30 segundos por defecto) es un **plazo total**: cubre conexión, DNS, TLS, envío, lectura y todas las redirecciones. Acepta enteros o decimales no negativos hasta 86 400 s. En long polling, usa un valor mayor que el `timeout` de la URL; por ejemplo, `getUpdates?timeout=30` con `{timeout: 45}`. Para descargas grandes conviene aumentarlo.
@@ -525,9 +525,10 @@ Espacio `os`:
 
 - Se siguen hasta 5 redirecciones. `303` (y `301/302` sobre `POST`) pasan a `GET` sin cuerpo; `307/308` conservan método y cuerpo. **Las credenciales** (`authorization`, `cookie`) **se eliminan al cambiar de origen**.
 - Una URL con `usuario:clave@host` genera automáticamente `Authorization: Basic` si no pasas otra cabecera y se elimina de la URL de la petición y de la respuesta.
-- El cuerpo de las respuestas en memoria se limita a 64 MB. Se admiten `Content-Length` y `Transfer-Encoding: chunked` (con extensiones y trailers); las respuestas `HEAD`, `204`, `205` y `304` no leen cuerpo. No se solicitan respuestas comprimidas (`Accept-Encoding` no se envía), así que los servidores devuelven la representación identity.
+- El cuerpo de las respuestas en memoria se limita a 64 MB (ya descomprimido). Se admiten `Content-Length` y `Transfer-Encoding: chunked` (con extensiones y trailers); las respuestas `HEAD`, `204`, `205` y `304` no leen cuerpo. Las respuestas `gzip`/`x-gzip` y `deflate` se descomprimen de forma transparente, también en `download`; una codificación desconocida devuelve un error.
+- **Keep-alive:** las conexiones (también TLS y las abiertas a través de un proxy) se guardan en un pool por hilo, con un máximo de 8 conexiones (hasta 2 por origen/proxy/configuración TLS) y 30 s de inactividad. Las peticiones seguidas al mismo origen —por ejemplo `getUpdates` y `sendMessage` de un bot— reutilizan el socket y el handshake TLS. Una respuesta `Connection: close`, `HTTP/1.0` sin keep-alive o sin longitud/chunked no se reutiliza; si una conexión ociosa reutilizada falla antes de responder, las peticiones idempotentes (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`, `DELETE`) se reintentan una vez con una conexión nueva.
 - `post_multipart`: `campos` es un mapa de valores de texto. Cada entrada de `archivos` puede ser directamente `bytes`/texto (el nombre de archivo será el nombre del campo) o un mapa `{filename, content_type?, data}` / `{filename?, content_type?, path}`. Con `path`, el archivo se abre y se envía por bloques sin cargarlo en memoria, y el `Content-Length` se calcula a partir de su tamaño. Usa `nil` como tercer argumento si necesitas pasar opciones sin archivos.
-- `download` escribe la respuesta por bloques directamente al archivo (sin cargar la descarga completa en la VM) y sigue redirecciones. Si falla antes de terminar, elimina el archivo parcial. Acepta respuestas `Content-Length`, `chunked` o hasta cierre de conexión.
+- `download` escribe la respuesta por bloques directamente al archivo (sin cargar la descarga completa en la VM) y sigue redirecciones. Si falla antes de terminar, elimina el archivo parcial. Acepta respuestas `Content-Length`, `chunked`, hasta cierre de conexión y `gzip`/`deflate` en streaming.
 
 Respuesta de `http.get/post/...`:
 
@@ -800,7 +801,7 @@ Implementa SemVer 2.0 con rangos al estilo npm. La metadata de build se conserva
 | `semver.compare(a, b)` | `-1`, `0` o `1` siguiendo el orden SemVer (un prerelease es menor que su versión estable). |
 | `semver.satisfies(version, rango)` | Evalúa requisitos: exactos, `>=`, `>`, `<=`, `<`, `!=`, `^`, `~`, `~>`, comodines `x`/`*`, rangos con guion `1.2 - 1.4`, uniones `||` y comparadores separados por espacios o comas. |
 | `semver.sort(lista)` | Ordena textos de versión y conserva el texto original. |
-| `semver.bump(version, parte)` | Sube `major`, `minor`, `patch` o `release`/`stable` (quita prerelease y build). `patch` sobre un prerelease solo lo libera (`1.0.0-beta.10` → `1.0.0`). |
+| `semver.bump(version, parte)` | Sube `major`, `minor`, `patch` o `release`/`stable` (quita prerelease y build). `patch` sobre un prerelease solo lo libera (`1.0.0-beta.11` → `1.0.0`). |
 
 ```senion
 assert(semver.valid("1.2.3-beta.1"))

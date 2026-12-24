@@ -37,7 +37,7 @@ sen test
 
 - Sin argumentos, recorre el directorio actual de forma recursiva.
 - Con argumentos, acepta rutas de archivos o directorios.
-- `python3 tools/test_http.py ./target/release/sen` ejecuta además una regresión local de HTTP binario, descarga y multipart.
+- `python3 tools/test_http.py ./target/release/sen` ejecuta además una regresión local de HTTP binario, descarga y multipart, métodos, keep-alive (reutilización de conexión y reintento de conexión ociosa), compresión gzip/deflate y TLS con CA propia.
 - `python3 tools/test_fetch.py ./target/release/sen` comprueba credenciales entre orígenes, rechazo de CR/LF y proxy (forma absoluta y `CONNECT`).
 - `python3 tools/test_ws.py ./target/release/sen` levanta un servidor WebSocket de eco y prueba texto, binario, ping y cierre.
 - `python3 tools/test_gc.py ./target/release/sen` estresa el colector de ciclos con cierres vivos y literales a medio construir.

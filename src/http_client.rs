@@ -5,8 +5,9 @@
 //! (`http://` and `https://`), chunked responses, custom TLS roots/client
 //! certificates, streamed uploads (multipart) and streamed downloads.
 
+use std::cell::RefCell;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -28,6 +29,104 @@ pub const MAX_REDIRECTS: u8 = 5;
 const MAX_TIMEOUT: f64 = 86_400.0;
 const MAX_LINE: usize = 32 * 1024;
 const MAX_HEADERS: usize = 128 * 1024;
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const POOL_MAX_CONNECTIONS: usize = 8;
+const POOL_MAX_PER_KEY: usize = 2;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ConnectionKey {
+    scheme: String,
+    host: String,
+    port: u16,
+    proxy: Option<String>,
+    ca_cert: Option<String>,
+    client_cert: Option<String>,
+    client_key: Option<String>,
+}
+
+struct PooledConnection {
+    key: ConnectionKey,
+    stream: Box<dyn ReadWrite>,
+    last_used: Instant,
+}
+
+thread_local! {
+    static CONNECTION_POOL: RefCell<Vec<PooledConnection>> = RefCell::new(Vec::new());
+}
+
+fn connection_key(url: &Url, proxy: Option<&Url>, options: &RequestOptions) -> ConnectionKey {
+    let path_key = |path: &Option<PathBuf>| {
+        path.as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+    };
+    ConnectionKey {
+        scheme: url.scheme().to_string(),
+        host: url
+            .host_str()
+            .map(bare_host)
+            .unwrap_or_default()
+            .to_ascii_lowercase(),
+        port: url.port_or_known_default().unwrap_or(80),
+        proxy: proxy.map(|proxy| {
+            format!(
+                "{}://{}:{}",
+                proxy.scheme(),
+                proxy
+                    .host_str()
+                    .map(bare_host)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase(),
+                proxy.port_or_known_default().unwrap_or(80)
+            )
+        }),
+        ca_cert: path_key(&options.tls.ca_cert),
+        client_cert: path_key(&options.tls.client_cert),
+        client_key: path_key(&options.tls.client_key),
+    }
+}
+
+fn take_pooled(key: &ConnectionKey) -> Option<Box<dyn ReadWrite>> {
+    CONNECTION_POOL.with(|pool| {
+        let now = Instant::now();
+        let mut pool = pool.borrow_mut();
+        pool.retain(|entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TIMEOUT);
+        let index = pool.iter().rposition(|entry| &entry.key == key)?;
+        Some(pool.swap_remove(index).stream)
+    })
+}
+
+fn return_pooled(key: ConnectionKey, stream: Box<dyn ReadWrite>) {
+    CONNECTION_POOL.with(|pool| {
+        let now = Instant::now();
+        let mut pool = pool.borrow_mut();
+        pool.retain(|entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TIMEOUT);
+        if pool.iter().filter(|entry| entry.key == key).count() >= POOL_MAX_PER_KEY {
+            return;
+        }
+        if pool.len() >= POOL_MAX_CONNECTIONS {
+            if let Some(index) = pool
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(index, _)| index)
+            {
+                pool.remove(index);
+            }
+        }
+        pool.push(PooledConnection {
+            key,
+            stream,
+            last_used: now,
+        });
+    });
+}
+
+fn is_idempotent(method: &str) -> bool {
+    matches!(
+        method,
+        "GET" | "HEAD" | "OPTIONS" | "TRACE" | "PUT" | "DELETE"
+    )
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct TlsOptions {
@@ -152,6 +251,91 @@ impl Response {
 enum Target<'a> {
     Buffer { max: usize, data: Vec<u8> },
     Writer(&'a mut dyn Write),
+}
+
+impl Write for Target<'_> {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        match self {
+            Target::Buffer { max, data } => {
+                if data.len().saturating_add(buffer.len()) > *max {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Other,
+                        "response body is too large",
+                    ));
+                }
+                data.extend_from_slice(buffer);
+                Ok(buffer.len())
+            }
+            Target::Writer(writer) => writer.write(buffer),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Target::Buffer { .. } => Ok(()),
+            Target::Writer(writer) => writer.flush(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContentEncoding {
+    Gzip,
+    Deflate,
+}
+
+fn response_encoding(headers: &[(String, String)]) -> Result<Option<ContentEncoding>, String> {
+    let mut encodings = Vec::new();
+    for (name, value) in headers {
+        if name == "content-encoding" {
+            for part in value.split(',') {
+                let part = part.trim().to_ascii_lowercase();
+                if !part.is_empty() && part != "identity" {
+                    encodings.push(part);
+                }
+            }
+        }
+    }
+    match encodings.len() {
+        0 => Ok(None),
+        1 => match encodings[0].as_str() {
+            "gzip" | "x-gzip" => Ok(Some(ContentEncoding::Gzip)),
+            "deflate" => Ok(Some(ContentEncoding::Deflate)),
+            other => Err(format!("unsupported content-encoding `{other}`")),
+        },
+        _ => Err(format!(
+            "unsupported content-encoding `{}`",
+            encodings.join(", ")
+        )),
+    }
+}
+
+fn read_body_encoded<R: BufRead>(
+    reader: &mut R,
+    headers: &[(String, String)],
+    deadline: Instant,
+    target: &mut Target<'_>,
+    encoding: Option<ContentEncoding>,
+) -> Result<(u64, bool), String> {
+    match encoding {
+        None => read_body(reader, headers, deadline, target),
+        Some(ContentEncoding::Gzip) => {
+            let mut decoder = flate2::write::GzDecoder::new(&mut *target);
+            let (raw, framed) = read_body(reader, headers, deadline, &mut decoder)?;
+            decoder
+                .finish()
+                .map_err(|error| format!("could not decompress gzip response: {error}"))?;
+            Ok((raw, framed))
+        }
+        Some(ContentEncoding::Deflate) => {
+            let mut decoder = flate2::write::ZlibDecoder::new(&mut *target);
+            let (raw, framed) = read_body(reader, headers, deadline, &mut decoder)?;
+            decoder
+                .finish()
+                .map_err(|error| format!("could not decompress deflate response: {error}"))?;
+            Ok((raw, framed))
+        }
+    }
 }
 
 /// Run a request and buffer the response body (up to `max_body` bytes).
@@ -661,64 +845,131 @@ fn perform(
     let proxy_auth = proxy
         .as_ref()
         .and_then(|proxy| proxy_authorization(options, proxy));
-
-    let mut stream: Box<dyn ReadWrite> = match &proxy {
-        Some(proxy_url) => {
-            let proxy_host = proxy_url
-                .host_str()
-                .ok_or_else(|| format!("proxy `{proxy_url}` has no host"))?;
-            let proxy_port = proxy_url.port_or_known_default().unwrap_or(80);
-            let tcp = connect(proxy_host, proxy_port, deadline)?;
-            configure(&tcp, deadline)?;
-            let mut proxy_stream: Box<dyn ReadWrite> = if proxy_url.scheme() == "https" {
-                tls::connect_tls_boxed(Box::new(tcp), bare_host(proxy_host), tls::client_config())?
-            } else {
-                Box::new(tcp)
-            };
-            if url.scheme() == "https" {
-                let connect_to = connect_target(url)?;
-                send_connect(
-                    &mut *proxy_stream,
-                    &connect_to,
-                    proxy_auth.as_deref(),
-                    deadline,
-                )?;
-                let config = tls::client_config_with(
-                    options.tls.ca_cert.as_deref(),
-                    options.tls.client_cert.as_deref(),
-                    options.tls.client_key.as_deref(),
-                )?;
-                tls::connect_tls_boxed(proxy_stream, bare_host(host), config)?
-            } else {
-                proxy_stream
-            }
-        }
-        None => {
-            let tcp = connect(host, port, deadline)?;
-            configure(&tcp, deadline)?;
-            if url.scheme() == "https" {
-                let config = tls::client_config_with(
-                    options.tls.ca_cert.as_deref(),
-                    options.tls.client_cert.as_deref(),
-                    options.tls.client_key.as_deref(),
-                )?;
-                tls::connect_tls_boxed(Box::new(tcp), bare_host(host), config)?
-            } else {
-                Box::new(tcp)
-            }
-        }
-    };
-
+    let key = connection_key(url, proxy.as_ref(), options);
     let request_target = if proxy.is_some() && url.scheme() == "http" {
         absolute_form(url, &host_header)
     } else {
         origin_form(url)
     };
+    let proxy_http = proxy.is_some() && url.scheme() == "http";
 
+    let open = || -> Result<Box<dyn ReadWrite>, String> {
+        match &proxy {
+            Some(proxy_url) => {
+                let proxy_host = proxy_url
+                    .host_str()
+                    .ok_or_else(|| format!("proxy `{proxy_url}` has no host"))?;
+                let proxy_port = proxy_url.port_or_known_default().unwrap_or(80);
+                let tcp = connect(proxy_host, proxy_port, deadline)?;
+                configure(&tcp, deadline)?;
+                let mut proxy_stream: Box<dyn ReadWrite> = if proxy_url.scheme() == "https" {
+                    tls::connect_tls_boxed(
+                        Box::new(tcp),
+                        bare_host(proxy_host),
+                        tls::client_config(),
+                    )?
+                } else {
+                    Box::new(tcp)
+                };
+                if url.scheme() == "https" {
+                    let connect_to = connect_target(url)?;
+                    send_connect(
+                        &mut *proxy_stream,
+                        &connect_to,
+                        proxy_auth.as_deref(),
+                        deadline,
+                    )?;
+                    let config = tls::client_config_with(
+                        options.tls.ca_cert.as_deref(),
+                        options.tls.client_cert.as_deref(),
+                        options.tls.client_key.as_deref(),
+                    )?;
+                    tls::connect_tls_boxed(proxy_stream, bare_host(host), config)
+                } else {
+                    Ok(proxy_stream)
+                }
+            }
+            None => {
+                let tcp = connect(host, port, deadline)?;
+                configure(&tcp, deadline)?;
+                if url.scheme() == "https" {
+                    let config = tls::client_config_with(
+                        options.tls.ca_cert.as_deref(),
+                        options.tls.client_cert.as_deref(),
+                        options.tls.client_key.as_deref(),
+                    )?;
+                    tls::connect_tls_boxed(Box::new(tcp), bare_host(host), config)
+                } else {
+                    Ok(Box::new(tcp))
+                }
+            }
+        }
+    };
+
+    let mut reused = true;
+    let mut stream = match take_pooled(&key) {
+        Some(stream) => stream,
+        None => {
+            reused = false;
+            open()?
+        }
+    };
+    let mut attempt = 0u8;
+    loop {
+        match exchange(
+            &mut *stream,
+            method,
+            &request_target,
+            &host_header,
+            options,
+            body,
+            default_content_type,
+            deadline,
+            allow_redirect,
+            target,
+            proxy_http,
+            proxy_auth.as_deref(),
+        ) {
+            Ok((mut response, reusable)) => {
+                response.url = url.as_str().to_string();
+                if reusable {
+                    return_pooled(key, stream);
+                }
+                return Ok(response);
+            }
+            Err(error) => {
+                if reused && attempt == 0 && is_idempotent(method) {
+                    attempt += 1;
+                    stream = open()?;
+                    reused = false;
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn exchange(
+    stream: &mut dyn ReadWrite,
+    method: &str,
+    request_target: &str,
+    host_header: &str,
+    options: &RequestOptions,
+    body: Option<&RequestBody>,
+    default_content_type: Option<&str>,
+    deadline: Instant,
+    allow_redirect: bool,
+    target: &mut Target<'_>,
+    proxy_http: bool,
+    proxy_auth: Option<&str>,
+) -> Result<(Response, bool), String> {
     let mut request = format!("{method} {request_target} HTTP/1.1\r\n");
     request.push_str(&format!("Host: {host_header}\r\n"));
     let mut has_user_agent = false;
     let mut has_accept = false;
+    let mut has_accept_encoding = false;
     let mut has_content_type = false;
     for (name, value) in &options.headers {
         let lower = name.to_ascii_lowercase();
@@ -732,13 +983,14 @@ fn perform(
             }
             "user-agent" => has_user_agent = true,
             "accept" => has_accept = true,
+            "accept-encoding" => has_accept_encoding = true,
             "content-type" => has_content_type = true,
             _ => {}
         }
         request.push_str(&format!("{name}: {value}\r\n"));
     }
-    if proxy.is_some() && url.scheme() == "http" {
-        if let Some(auth) = &proxy_auth {
+    if proxy_http {
+        if let Some(auth) = proxy_auth {
             request.push_str(&format!("Proxy-Authorization: {auth}\r\n"));
         }
     }
@@ -747,6 +999,9 @@ fn perform(
     }
     if !has_accept {
         request.push_str("Accept: */*\r\n");
+    }
+    if !has_accept_encoding {
+        request.push_str("Accept-Encoding: gzip, deflate\r\n");
     }
     match body {
         Some(body) => {
@@ -763,56 +1018,76 @@ fn perform(
             }
         }
     }
-    request.push_str("Connection: close\r\n\r\n");
+    request.push_str("Connection: keep-alive\r\n\r\n");
 
     stream
         .write_all(request.as_bytes())
         .map_err(|error| format!("could not send request: {error}"))?;
     if let Some(body) = body {
-        write_body(&mut *stream, body)?;
+        write_body(stream, body)?;
     }
     stream
         .flush()
         .map_err(|error| format!("could not flush request: {error}"))?;
 
-    let mut reader = BufReader::new(stream);
-    let (status, headers) = read_head(&mut reader, deadline)?;
+    let mut reader = BufReader::new(&mut *stream);
+    let (status, headers, http11) = read_head(&mut reader, deadline)?;
     let is_redirect = allow_redirect
         && (300..400).contains(&status)
         && headers
             .iter()
             .any(|(name, value)| name == "location" && !value.trim().is_empty());
     if is_redirect {
-        return Ok(Response {
-            status,
-            headers,
-            body: Vec::new(),
-            url: url.as_str().to_string(),
-            bytes_written: 0,
-        });
+        return Ok((
+            Response {
+                status,
+                headers,
+                body: Vec::new(),
+                url: String::new(),
+                bytes_written: 0,
+            },
+            false,
+        ));
     }
     let skip_body = method == "HEAD"
         || (100..200).contains(&status)
         || status == 204
         || status == 205
         || status == 304;
-    let bytes_written = if skip_body {
-        0
+    let (bytes_written, framed) = if skip_body {
+        (0, true)
     } else {
-        read_body(&mut reader, &headers, deadline, target)?
+        let encoding = response_encoding(&headers)?;
+        read_body_encoded(&mut reader, &headers, deadline, target, encoding)?
     };
+    let buffer_empty = reader.buffer().is_empty();
+    drop(reader);
     if let Target::Writer(writer) = target {
         writer
             .flush()
             .map_err(|error| format!("could not flush response body: {error}"))?;
     }
-    Ok(Response {
-        status,
-        headers,
-        body: Vec::new(),
-        url: url.as_str().to_string(),
-        bytes_written,
-    })
+    let connection_close = header_has_token(&headers, "connection", "close");
+    let connection_keep_alive = header_has_token(&headers, "connection", "keep-alive");
+    let reusable = !connection_close && (http11 || connection_keep_alive) && framed && buffer_empty;
+    Ok((
+        Response {
+            status,
+            headers,
+            body: Vec::new(),
+            url: String::new(),
+            bytes_written,
+        },
+        reusable,
+    ))
+}
+
+fn header_has_token(headers: &[(String, String)], name: &str, token: &str) -> bool {
+    headers
+        .iter()
+        .filter(|(key, _)| key == name)
+        .flat_map(|(_, value)| value.split(','))
+        .any(|part| part.trim().eq_ignore_ascii_case(token))
 }
 
 fn write_body(stream: &mut dyn Write, body: &RequestBody) -> Result<(), String> {
@@ -859,10 +1134,10 @@ fn write_body(stream: &mut dyn Write, body: &RequestBody) -> Result<(), String> 
 fn read_head<R: BufRead>(
     reader: &mut R,
     deadline: Instant,
-) -> Result<(u16, Vec<(String, String)>), String> {
+) -> Result<(u16, Vec<(String, String)>, bool), String> {
     loop {
         let status_line = read_line(reader, deadline, MAX_LINE)?;
-        let status = parse_status(&status_line)?;
+        let (status, http11) = parse_status(&status_line)?;
         let mut headers = Vec::new();
         let mut total = 0usize;
         loop {
@@ -895,29 +1170,30 @@ fn read_head<R: BufRead>(
             }
             continue;
         }
-        return Ok((status, headers));
+        return Ok((status, headers, http11));
     }
 }
 
-fn parse_status(line: &str) -> Result<u16, String> {
+fn parse_status(line: &str) -> Result<(u16, bool), String> {
     let mut parts = line.splitn(3, ' ');
     let version = parts.next().unwrap_or_default();
     if !version.starts_with("HTTP/") {
         return Err(format!("invalid status line: {line}"));
     }
-    parts
+    let status = parts
         .next()
         .ok_or_else(|| format!("invalid status line: {line}"))?
         .parse::<u16>()
-        .map_err(|_| format!("invalid status code: {line}"))
+        .map_err(|_| format!("invalid status code: {line}"))?;
+    Ok((status, version == "HTTP/1.1"))
 }
 
-fn read_body<R: BufRead>(
+fn read_body<R: BufRead, W: Write + ?Sized>(
     reader: &mut R,
     headers: &[(String, String)],
     deadline: Instant,
-    target: &mut Target<'_>,
-) -> Result<u64, String> {
+    target: &mut W,
+) -> Result<(u64, bool), String> {
     let mut transfer_encodings: Vec<String> = Vec::new();
     for (name, value) in headers {
         if name == "transfer-encoding" {
@@ -939,7 +1215,7 @@ fn read_body<R: BufRead>(
                 transfer_encodings.join(", ")
             ));
         }
-        return read_chunked(reader, deadline, target);
+        return read_chunked(reader, deadline, target).map(|total| (total, true));
     }
     let mut length: Option<u64> = None;
     for (name, value) in headers {
@@ -964,11 +1240,6 @@ fn read_body<R: BufRead>(
         }
     }
     if let Some(length) = length {
-        if let Target::Buffer { max, .. } = target {
-            if length > *max as u64 {
-                return Err(format!("response body is too large ({length} bytes)"));
-            }
-        }
         let mut remaining = length;
         let mut buffer = vec![0u8; 64 * 1024];
         let mut total = 0u64;
@@ -987,7 +1258,7 @@ fn read_body<R: BufRead>(
             remaining -= read as u64;
             total += read as u64;
         }
-        return Ok(total);
+        return Ok((total, true));
     }
     let mut total = 0u64;
     let mut buffer = vec![0u8; 64 * 1024];
@@ -1004,13 +1275,13 @@ fn read_body<R: BufRead>(
         consume(target, &buffer[..read])?;
         total += read as u64;
     }
-    Ok(total)
+    Ok((total, false))
 }
 
-fn read_chunked<R: BufRead>(
+fn read_chunked<R: BufRead, W: Write + ?Sized>(
     reader: &mut R,
     deadline: Instant,
-    target: &mut Target<'_>,
+    target: &mut W,
 ) -> Result<u64, String> {
     let mut total = 0u64;
     let mut buffer = vec![0u8; 64 * 1024];
@@ -1078,19 +1349,15 @@ fn read_exact_deadline<R: Read>(
     Ok(())
 }
 
-fn consume(target: &mut Target<'_>, data: &[u8]) -> Result<(), String> {
-    match target {
-        Target::Buffer { max, data: buffer } => {
-            if buffer.len().saturating_add(data.len()) > *max {
-                return Err("response body is too large".to_string());
-            }
-            buffer.extend_from_slice(data);
-            Ok(())
+fn consume<W: Write + ?Sized>(target: &mut W, data: &[u8]) -> Result<(), String> {
+    target.write_all(data).map_err(|error| {
+        let message = error.to_string();
+        if message == "response body is too large" {
+            message
+        } else {
+            format!("could not write response body: {message}")
         }
-        Target::Writer(writer) => writer
-            .write_all(data)
-            .map_err(|error| format!("could not write response body: {error}")),
-    }
+    })
 }
 
 fn read_line<R: BufRead>(

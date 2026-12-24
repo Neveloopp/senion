@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Local end-to-end smoke test for binary HTTP and multipart forms."""
 
+import gzip
 import hashlib
+import json
 import os
 import pathlib
 import socket
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 SERVER = r'''
 handler := fn(req)
@@ -215,6 +218,39 @@ assert(trusted_http.seguro == true)
 untrusted := fetch.get(secure)
 assert(untrusted.ok == false and untrusted.status == 0)
 
+# Keep-alive: varias peticiones seguidas comparten una sola conexión TCP.
+keep := "http://127.0.0.1:@KEEP_PORT@"
+ka1 := http.get_json(keep + "/one")
+ka2 := http.get_json(keep + "/two")
+ka3 := fetch.post_json(keep + "/three", {a: 1})
+ka4 := fetch.get_json(keep + "/four")
+assert(ka1.conn == ka2.conn and ka2.conn == ka3.conn and ka3.conn == ka4.conn)
+assert(ka1.req == 1 and ka2.req == 2 and ka3.req == 3 and ka4.req == 4)
+assert(contains(ka1.connection, "keep-alive"))
+ka_close := http.get_json(keep + "/close")
+ka_after_close := http.get_json(keep + "/after-close")
+assert(ka_after_close.conn != ka_close.conn)
+assert(ka_after_close.req == 1)
+ka_stale := http.get_json(keep + "/stale")
+ka_after_stale := http.get_json(keep + "/after-stale")
+assert(ka_after_stale.conn != ka_stale.conn)
+assert(ka_after_stale.req == 1)
+
+# Compresión gzip/deflate negociada y descomprimida en buffer y descarga.
+comp := "http://127.0.0.1:@COMP_PORT@"
+gz := fetch.get_json(comp + "/gzip")
+assert(gz.comprimido == true and contains(gz.accept, "gzip"))
+assert(http.get_json(comp + "/deflate").comprimido == true)
+chunk_gz := http.get_bytes(comp + "/gzip-chunked")
+assert(chunk_gz.ok and chunk_gz.body == bytes("hola comprimido"))
+assert(fetch.get(comp + "/gzip-chunked").body == "hola comprimido")
+ruta_gz := path.join(fs.temp_dir(), "senion-gzip-" + rand.token(8) + ".txt")
+dl_gz := http.download(comp + "/gzip-chunked", ruta_gz)
+assert(dl_gz.ok and dl_gz.size == 15 and fs.read_text(ruta_gz) == "hola comprimido")
+fs.remove(ruta_gz)
+ident := fetch.get_json(comp + "/echo", {headers: {"Accept-Encoding": "identity"}})
+assert(ident.accept == "identity" and ident.comprimido == false)
+
 fr := fetch.get(url + "/bytes")
 assert(fr.ok)
 assert(fr.body_bytes == bytes([0, 255, 10]))
@@ -232,6 +268,140 @@ fmiss := fetch.get(url + "/no-existe")
 assert(fmiss.status == 404)
 assert(fmiss.ok == false)
 '''
+
+
+class PersistentHandler(socketserver.StreamRequestHandler):
+    lock = threading.Lock()
+    next_connection = 0
+    connections = 0
+    requests = 0
+
+    def handle(self):
+        with PersistentHandler.lock:
+            PersistentHandler.next_connection += 1
+            conn = PersistentHandler.next_connection
+            PersistentHandler.connections += 1
+        req_on_conn = 0
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                break
+            if line in (b"\r\n", b"\n"):
+                continue
+            request_line = line.decode("latin1").strip()
+            parts = request_line.split(" ")
+            path = parts[1] if len(parts) > 1 else "/"
+            headers = {}
+            while True:
+                header = self.rfile.readline()
+                if header in (b"\r\n", b"\n", b""):
+                    break
+                key, _, value = header.decode("latin1").partition(":")
+                headers[key.strip().lower()] = value.strip()
+            length = int(headers.get("content-length", "0") or "0")
+            if length:
+                self.rfile.read(length)
+            req_on_conn += 1
+            with PersistentHandler.lock:
+                PersistentHandler.requests += 1
+                total = PersistentHandler.requests
+            payload = json.dumps(
+                {
+                    "conn": conn,
+                    "req": req_on_conn,
+                    "total": total,
+                    "connection": headers.get("connection", ""),
+                }
+            ).encode()
+            if path == "/close":
+                connection = b"close"
+            else:
+                connection = b"keep-alive"
+            response = (
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                b"Content-Length: " + str(len(payload)).encode() + b"\r\n"
+                b"Connection: " + connection + b"\r\n\r\n" + payload
+            )
+            self.wfile.write(response)
+            self.wfile.flush()
+            if path in ("/close", "/stale"):
+                break
+
+
+class CompressedHandler(socketserver.BaseRequestHandler):
+    def handle(self):
+        data = b""
+        self.request.settimeout(5)
+        while b"\r\n\r\n" not in data:
+            chunk = self.request.recv(4096)
+            if not chunk:
+                return
+            data += chunk
+        head = data.split(b"\r\n\r\n", 1)[0].decode("latin1")
+        lines = head.split("\r\n")
+        path = lines[0].split(" ")[1]
+        headers = {}
+        for line in lines[1:]:
+            key, _, value = line.partition(":")
+            headers[key.strip().lower()] = value.strip()
+        accept = headers.get("accept-encoding", "")
+        if path == "/gzip":
+            payload = gzip.compress(json.dumps({"comprimido": True, "accept": accept}).encode())
+            self.request.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                b"Content-Encoding: gzip\r\nContent-Length: "
+                + str(len(payload)).encode()
+                + b"\r\nConnection: close\r\n\r\n"
+                + payload
+            )
+        elif path == "/deflate":
+            payload = zlib.compress(json.dumps({"comprimido": True, "accept": accept}).encode())
+            self.request.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                b"Content-Encoding: deflate\r\nContent-Length: "
+                + str(len(payload)).encode()
+                + b"\r\nConnection: close\r\n\r\n"
+                + payload
+            )
+        elif path == "/gzip-chunked":
+            payload = gzip.compress("hola comprimido".encode())
+            response = bytearray(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+                b"Content-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            for index in range(0, len(payload), 7):
+                part = payload[index : index + 7]
+                response += f"{len(part):x}\r\n".encode() + part + b"\r\n"
+            response += b"0\r\n\r\n"
+            self.request.sendall(bytes(response))
+        else:
+            if "identity" in accept:
+                payload = json.dumps({"comprimido": False, "accept": accept}).encode()
+                extra = b""
+            else:
+                payload = gzip.compress(
+                    json.dumps({"comprimido": True, "accept": accept}).encode()
+                )
+                extra = b"Content-Encoding: gzip\r\n"
+            self.request.sendall(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                + extra
+                + b"Content-Length: "
+                + str(len(payload)).encode()
+                + b"\r\nConnection: close\r\n\r\n"
+                + payload
+            )
+
+
+class PersistentServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class CompressedServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
 
 
 def free_port():
@@ -381,9 +551,20 @@ def main():
     tls_port = free_port()
     big_port = free_port()
     chunk_port = free_port()
+    keep_port = free_port()
+    comp_port = free_port()
     chunk_server = ChunkedServer(("127.0.0.1", chunk_port), ChunkedHandler)
     chunk_thread = threading.Thread(target=chunk_server.serve_forever, daemon=True)
     chunk_thread.start()
+    comp_server = CompressedServer(("127.0.0.1", comp_port), CompressedHandler)
+    comp_thread = threading.Thread(target=comp_server.serve_forever, daemon=True)
+    comp_thread.start()
+    PersistentHandler.next_connection = 0
+    PersistentHandler.connections = 0
+    PersistentHandler.requests = 0
+    keep_server = PersistentServer(("127.0.0.1", keep_port), PersistentHandler)
+    keep_thread = threading.Thread(target=keep_server.serve_forever, daemon=True)
+    keep_thread.start()
     with tempfile.TemporaryDirectory(prefix="senion-http-") as temp:
         root = pathlib.Path(temp)
         (root / "x.bin").write_bytes(bytes([0, 1, 255, 16]))
@@ -411,6 +592,8 @@ def main():
             .replace("@STATIC_PORT@", str(static_port))
             .replace("@BIG_PORT@", str(big_port))
             .replace("@CHUNK_PORT@", str(chunk_port))
+            .replace("@KEEP_PORT@", str(keep_port))
+            .replace("@COMP_PORT@", str(comp_port))
             .replace("@TLS_PORT@", str(tls_port))
             .replace("@CA@", str(root / "ca.pem"))
             .replace("@BIGFILE@", str(big_file))
@@ -541,6 +724,11 @@ def main():
                 sys.stdout.write(result.stdout)
                 sys.stderr.write(result.stderr)
                 raise SystemExit(result.returncode)
+            if PersistentHandler.connections != 3 or PersistentHandler.requests != 8:
+                raise SystemExit(
+                    "keep-alive: se esperaban 3 conexiones y 8 peticiones, "
+                    f"hubo {PersistentHandler.connections} y {PersistentHandler.requests}"
+                )
             assert raw_status("127.0.0.1", static_port, "/x.bin") == 200
             assert raw_status("127.0.0.1", static_port, "/../secret.txt") == 404
             assert raw_status("127.0.0.1", static_port, "/nope.bin") == 404
@@ -578,7 +766,9 @@ def main():
             stop(composed)
             stop(tls_server)
             chunk_server.shutdown()
-    print("HTTP nativo (sin curl), métodos, multipart, streaming, chunked, CA y TLS: ok")
+            keep_server.shutdown()
+            comp_server.shutdown()
+    print("HTTP nativo (sin curl), métodos, multipart, streaming, chunked, gzip/deflate, CA, TLS y keep-alive: ok")
 
 
 if __name__ == "__main__":
