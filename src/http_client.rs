@@ -10,6 +10,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
@@ -32,6 +33,11 @@ const MAX_HEADERS: usize = 128 * 1024;
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const POOL_MAX_CONNECTIONS: usize = 8;
 const POOL_MAX_PER_KEY: usize = 2;
+/// Global cap across all threads (including `tasks.*` workers) for idle
+/// pooled connections.
+const POOL_MAX_GLOBAL: usize = 32;
+
+static POOL_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ConnectionKey {
@@ -50,8 +56,42 @@ struct PooledConnection {
     last_used: Instant,
 }
 
+struct PoolState {
+    entries: Vec<PooledConnection>,
+}
+
+impl Drop for PoolState {
+    fn drop(&mut self) {
+        let remaining = self.entries.len();
+        if remaining > 0 {
+            POOL_CONNECTIONS.fetch_sub(remaining, Ordering::AcqRel);
+        }
+    }
+}
+
 thread_local! {
-    static CONNECTION_POOL: RefCell<Vec<PooledConnection>> = RefCell::new(Vec::new());
+    static CONNECTION_POOL: RefCell<PoolState> = RefCell::new(PoolState {
+        entries: Vec::new(),
+    });
+}
+
+/// Hide `user:password@` from a URL before putting it in an error, log or
+/// response field.
+pub fn redact_url(text: &str) -> String {
+    if let Some(scheme_end) = text.find("://") {
+        let rest = &text[scheme_end + 3..];
+        let authority_end = rest
+            .find(|character| matches!(character, '/' | '?' | '#'))
+            .unwrap_or(rest.len());
+        if let Some(at) = rest[..authority_end].rfind('@') {
+            let mut out = String::with_capacity(text.len());
+            out.push_str(&text[..scheme_end + 3]);
+            out.push_str("***@");
+            out.push_str(&rest[at + 1..]);
+            return out;
+        }
+    }
+    text.to_string()
 }
 
 fn connection_key(url: &Url, proxy: Option<&Url>, options: &RequestOptions) -> ConnectionKey {
@@ -89,9 +129,19 @@ fn take_pooled(key: &ConnectionKey) -> Option<Box<dyn ReadWrite>> {
     CONNECTION_POOL.with(|pool| {
         let now = Instant::now();
         let mut pool = pool.borrow_mut();
-        pool.retain(|entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TIMEOUT);
-        let index = pool.iter().rposition(|entry| &entry.key == key)?;
-        Some(pool.swap_remove(index).stream)
+        let before = pool.entries.len();
+        pool.entries
+            .retain(|entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TIMEOUT);
+        let mut removed = before - pool.entries.len();
+        let index = pool.entries.iter().rposition(|entry| &entry.key == key);
+        let result = index.map(|index| pool.entries.swap_remove(index).stream);
+        if result.is_some() {
+            removed += 1;
+        }
+        if removed > 0 {
+            POOL_CONNECTIONS.fetch_sub(removed, Ordering::AcqRel);
+        }
+        result
     })
 }
 
@@ -99,21 +149,41 @@ fn return_pooled(key: ConnectionKey, stream: Box<dyn ReadWrite>) {
     CONNECTION_POOL.with(|pool| {
         let now = Instant::now();
         let mut pool = pool.borrow_mut();
-        pool.retain(|entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TIMEOUT);
-        if pool.iter().filter(|entry| entry.key == key).count() >= POOL_MAX_PER_KEY {
+        let before = pool.entries.len();
+        pool.entries
+            .retain(|entry| now.saturating_duration_since(entry.last_used) < POOL_IDLE_TIMEOUT);
+        let pruned = before - pool.entries.len();
+        if pruned > 0 {
+            POOL_CONNECTIONS.fetch_sub(pruned, Ordering::AcqRel);
+        }
+        if pool.entries.iter().filter(|entry| entry.key == key).count() >= POOL_MAX_PER_KEY {
             return;
         }
-        if pool.len() >= POOL_MAX_CONNECTIONS {
+        if pool.entries.len() >= POOL_MAX_CONNECTIONS {
             if let Some(index) = pool
+                .entries
                 .iter()
                 .enumerate()
                 .min_by_key(|(_, entry)| entry.last_used)
                 .map(|(index, _)| index)
             {
-                pool.remove(index);
+                pool.entries.remove(index);
+                POOL_CONNECTIONS.fetch_sub(1, Ordering::AcqRel);
             }
         }
-        pool.push(PooledConnection {
+        let acquired = POOL_CONNECTIONS
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                if count < POOL_MAX_GLOBAL {
+                    Some(count + 1)
+                } else {
+                    None
+                }
+            })
+            .is_ok();
+        if !acquired {
+            return;
+        }
+        pool.entries.push(PooledConnection {
             key,
             stream,
             last_used: now,
@@ -399,8 +469,9 @@ fn execute_inner(
     if url_text.contains('\r') || url_text.contains('\n') {
         return Err("URL cannot contain newlines".to_string());
     }
+    let redacted = redact_url(url_text);
     let mut url =
-        Url::parse(url_text).map_err(|error| format!("invalid URL `{url_text}`: {error}"))?;
+        Url::parse(url_text).map_err(|error| format!("invalid URL `{redacted}`: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!("unsupported URL scheme `{}`", url.scheme()));
     }
@@ -458,9 +529,9 @@ fn execute_inner(
                 .is_some_and(|value| !value.is_empty())
         {
             let location = response.header("location").unwrap_or_default().to_string();
-            let next = url
-                .join(&location)
-                .map_err(|error| format!("invalid redirect to `{location}`: {error}"))?;
+            let next = url.join(&location).map_err(|error| {
+                format!("invalid redirect to `{}`: {error}", redact_url(&location))
+            })?;
             if !matches!(next.scheme(), "http" | "https") {
                 return Err(format!(
                     "redirect to unsupported URL scheme `{}`",
@@ -471,6 +542,20 @@ fn execute_inner(
                 options
                     .headers
                     .retain(|(name, _)| !is_sensitive_header(name));
+            }
+            let mut next = next;
+            if let Some(auth) = url_basic_auth(&next) {
+                let has_auth = options
+                    .headers
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
+                if !has_auth {
+                    options.headers.push(("Authorization".to_string(), auth));
+                }
+            }
+            if !next.username().is_empty() || next.password().is_some() {
+                let _ = next.set_username("");
+                let _ = next.set_password(None);
             }
             let status = response.status;
             if status == 303 && method != "HEAD" {
@@ -577,7 +662,7 @@ fn bracketed_host(host: &str) -> String {
 fn host_header(url: &Url) -> Result<String, String> {
     let host = url
         .host_str()
-        .ok_or_else(|| format!("URL `{url}` has no host"))?;
+        .ok_or_else(|| format!("URL `{}` has no host", redact_url(url.as_str())))?;
     let host = bracketed_host(host);
     let port = url
         .port_or_known_default()
@@ -618,7 +703,8 @@ fn absolute_form(url: &Url, host_header: &str) -> String {
 
 fn parse_proxy(text: &str) -> Result<Url, String> {
     let text = text.trim();
-    let url = Url::parse(text).map_err(|error| format!("invalid proxy URL `{text}`: {error}"))?;
+    let shown = redact_url(text);
+    let url = Url::parse(text).map_err(|error| format!("invalid proxy URL `{shown}`: {error}"))?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err(format!(
             "only http:// and https:// proxies are supported, got `{}`",
@@ -626,7 +712,7 @@ fn parse_proxy(text: &str) -> Result<Url, String> {
         ));
     }
     if url.host_str().is_none() {
-        return Err(format!("proxy URL `{text}` has no host"));
+        return Err(format!("proxy URL `{shown}` has no host"));
     }
     Ok(url)
 }
@@ -856,9 +942,9 @@ fn perform(
     let open = || -> Result<Box<dyn ReadWrite>, String> {
         match &proxy {
             Some(proxy_url) => {
-                let proxy_host = proxy_url
-                    .host_str()
-                    .ok_or_else(|| format!("proxy `{proxy_url}` has no host"))?;
+                let proxy_host = proxy_url.host_str().ok_or_else(|| {
+                    format!("proxy `{}` has no host", redact_url(proxy_url.as_str()))
+                })?;
                 let proxy_port = proxy_url.port_or_known_default().unwrap_or(80);
                 let tcp = connect(proxy_host, proxy_port, deadline)?;
                 configure(&tcp, deadline)?;
@@ -1449,7 +1535,11 @@ pub fn download_to_file(
                 .map_err(|error| format!("could not flush {}: {error}", path.display()))?;
             if !(200..300).contains(&response.status) {
                 let _ = std::fs::remove_file(path);
-                return Err(format!("HTTP {} while downloading {url}", response.status));
+                return Err(format!(
+                    "HTTP {} while downloading {}",
+                    response.status,
+                    redact_url(url)
+                ));
             }
             Ok(response)
         }
@@ -1518,5 +1608,86 @@ mod tests {
             Some("Bearer token")
         );
         assert!(parse_proxy("socks5://127.0.0.1:1080").is_err());
+    }
+
+    #[test]
+    fn redacts_credentials_in_urls() {
+        assert_eq!(
+            redact_url("https://user:secret@example.com/a?b=1"),
+            "https://***@example.com/a?b=1"
+        );
+        assert_eq!(
+            redact_url("http://token@proxy.local:8080/path"),
+            "http://***@proxy.local:8080/path"
+        );
+        assert_eq!(
+            redact_url("https://example.com/plain"),
+            "https://example.com/plain"
+        );
+    }
+
+    #[test]
+    fn scheme_change_is_cross_origin() {
+        let https = Url::parse("https://example.com/a").unwrap();
+        let http = Url::parse("http://example.com/a").unwrap();
+        assert!(!same_origin(&https, &http));
+        assert!(!same_origin(&http, &https));
+        assert!(same_origin(
+            &https,
+            &Url::parse("https://example.com:443/b").unwrap()
+        ));
+    }
+
+    struct NullStream;
+
+    impl io::Read for NullStream {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl io::Write for NullStream {
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            Ok(buffer.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn pool_has_a_global_cap_and_releases_slots_on_thread_exit() {
+        use std::sync::{Arc, Barrier};
+        let filled = Arc::new(Barrier::new(6));
+        let release = Arc::new(Barrier::new(6));
+        let handles: Vec<_> = (0..5)
+            .map(|thread| {
+                let filled = filled.clone();
+                let release = release.clone();
+                std::thread::spawn(move || {
+                    for index in 0..8 {
+                        let key = ConnectionKey {
+                            scheme: "http".into(),
+                            host: format!("host-{thread}-{index}"),
+                            port: 80,
+                            proxy: None,
+                            ca_cert: None,
+                            client_cert: None,
+                            client_key: None,
+                        };
+                        return_pooled(key, Box::new(NullStream));
+                    }
+                    filled.wait();
+                    release.wait();
+                })
+            })
+            .collect();
+        filled.wait();
+        assert_eq!(POOL_CONNECTIONS.load(Ordering::Acquire), POOL_MAX_GLOBAL);
+        release.wait();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(POOL_CONNECTIONS.load(Ordering::Acquire), 0);
     }
 }

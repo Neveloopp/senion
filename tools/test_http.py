@@ -251,6 +251,33 @@ fs.remove(ruta_gz)
 ident := fetch.get_json(comp + "/echo", {headers: {"Accept-Encoding": "identity"}})
 assert(ident.accept == "identity" and ident.comprimido == false)
 
+# max_body configurable por petición y throw para fallos de transporte.
+limited := http.get_bytes(url + "/large", {max_body: 1000})
+assert(limited.ok == false and limited.status == 0)
+assert(contains(limited.error, "too large"))
+allowed := fetch.get_bytes(url + "/large", {max_body: 300000})
+assert(allowed.ok and len(allowed.body) == 200000)
+thrown := attempt(fn()
+    return http.get(url + "/json", {max_body: 10, throw: true})
+end)
+assert(thrown.ok == false and contains(thrown.error, "too large"))
+network_throw := attempt(fn()
+    return fetch.get("http://127.0.0.1:1/x", {timeout: 1, throw: true})
+end)
+assert(network_throw.ok == false)
+leaked := fetch.get("http://secreto:clave@127.0.0.1:1/x", {timeout: 1})
+assert(leaked.ok == false)
+assert(not contains(show(leaked), "secreto") and not contains(show(leaked), "clave"))
+
+# mTLS: dos certificados de cliente en el mismo origen usan conexiones distintas.
+mtls := "https://127.0.0.1:@MTLS_PORT@"
+ca := "@CA@"
+mc1 := fetch.get_json(mtls + "/who", {tls: {ca_cert: ca, client_cert: "@C1@", client_key: "@K1@"}})
+mc1b := fetch.get_json(mtls + "/who", {tls: {ca_cert: ca, client_cert: "@C1@", client_key: "@K1@"}})
+mc2 := fetch.get_json(mtls + "/who", {tls: {ca_cert: ca, client_cert: "@C2@", client_key: "@K2@"}})
+assert(mc1.client == "client1" and mc1b.client == "client1")
+assert(mc2.client == "client2")
+
 fr := fetch.get(url + "/bytes")
 assert(fr.ok)
 assert(fr.body_bytes == bytes([0, 255, 10]))
@@ -392,6 +419,58 @@ class CompressedHandler(socketserver.BaseRequestHandler):
                 + b"\r\nConnection: close\r\n\r\n"
                 + payload
             )
+
+
+class MtlsHandler(socketserver.StreamRequestHandler):
+    def handle(self):
+        self.server.connections += 1
+        cert = self.request.getpeercert() or {}
+        client = ""
+        for rdn in cert.get("subject", ()):
+            for key, value in rdn:
+                if key == "commonName":
+                    client = value
+        while True:
+            line = self.rfile.readline()
+            if not line:
+                break
+            if line in (b"\r\n", b"\n"):
+                continue
+            headers = {}
+            while True:
+                header = self.rfile.readline()
+                if header in (b"\r\n", b"\n", b""):
+                    break
+                key, _, value = header.decode("latin1").partition(":")
+                headers[key.strip().lower()] = value.strip()
+            length = int(headers.get("content-length", "0") or "0")
+            if length:
+                self.rfile.read(length)
+            payload = json.dumps({"client": client}).encode()
+            close = headers.get("connection", "").lower() == "close"
+            connection = b"close" if close else b"keep-alive"
+            self.wfile.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                b"Content-Length: " + str(len(payload)).encode() + b"\r\n"
+                b"Connection: " + connection + b"\r\n\r\n" + payload
+            )
+            self.wfile.flush()
+            if close:
+                break
+
+
+class MtlsServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, address, handler, context):
+        super().__init__(address, handler)
+        self.context = context
+        self.connections = 0
+
+    def get_request(self):
+        sock, address = super().get_request()
+        return self.context.wrap_socket(sock, server_side=True), address
 
 
 class PersistentServer(socketserver.ThreadingTCPServer):
@@ -553,6 +632,7 @@ def main():
     chunk_port = free_port()
     keep_port = free_port()
     comp_port = free_port()
+    mtls_port = free_port()
     chunk_server = ChunkedServer(("127.0.0.1", chunk_port), ChunkedHandler)
     chunk_thread = threading.Thread(target=chunk_server.serve_forever, daemon=True)
     chunk_thread.start()
@@ -594,8 +674,13 @@ def main():
             .replace("@CHUNK_PORT@", str(chunk_port))
             .replace("@KEEP_PORT@", str(keep_port))
             .replace("@COMP_PORT@", str(comp_port))
+            .replace("@MTLS_PORT@", str(mtls_port))
             .replace("@TLS_PORT@", str(tls_port))
             .replace("@CA@", str(root / "ca.pem"))
+            .replace("@C1@", str(root / "client1.pem"))
+            .replace("@K1@", str(root / "client1.key"))
+            .replace("@C2@", str(root / "client2.pem"))
+            .replace("@K2@", str(root / "client2.key"))
             .replace("@BIGFILE@", str(big_file))
             .replace("@BIG_HASH@", big_hash)
         )
@@ -631,6 +716,34 @@ def main():
             check=True,
             capture_output=True,
         )
+        for number in (1, 2):
+            subprocess.run(
+                [
+                    "openssl", "req", "-newkey", "rsa:2048", "-nodes",
+                    "-keyout", str(root / f"client{number}.key"),
+                    "-out", str(root / f"client{number}.csr"),
+                    "-subj", f"/CN=client{number}",
+                ],
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                [
+                    "openssl", "x509", "-req", "-in", str(root / f"client{number}.csr"),
+                    "-CA", str(root / "ca.pem"), "-CAkey", str(root / "ca.key"),
+                    "-CAserial", str(root / "ca.srl"),
+                    "-out", str(root / f"client{number}.pem"), "-days", "1",
+                ],
+                check=True,
+                capture_output=True,
+            )
+        mtls_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        mtls_context.load_cert_chain(str(root / "cert.pem"), str(root / "key.pem"))
+        mtls_context.verify_mode = ssl.CERT_REQUIRED
+        mtls_context.load_verify_locations(cafile=str(root / "ca.pem"))
+        mtls_server = MtlsServer(("127.0.0.1", mtls_port), MtlsHandler, mtls_context)
+        mtls_thread = threading.Thread(target=mtls_server.serve_forever, daemon=True)
+        mtls_thread.start()
         (root / "tls.sen").write_text(
             TLS_SERVER.replace("@PORT@", str(tls_port))
             .replace("@CERT@", str(root / "cert.pem"))
@@ -729,6 +842,11 @@ def main():
                     "keep-alive: se esperaban 3 conexiones y 8 peticiones, "
                     f"hubo {PersistentHandler.connections} y {PersistentHandler.requests}"
                 )
+            if mtls_server.connections != 2:
+                raise SystemExit(
+                    "mTLS: se esperaban 2 conexiones (una por certificado), "
+                    f"hubo {mtls_server.connections}"
+                )
             assert raw_status("127.0.0.1", static_port, "/x.bin") == 200
             assert raw_status("127.0.0.1", static_port, "/../secret.txt") == 404
             assert raw_status("127.0.0.1", static_port, "/nope.bin") == 404
@@ -768,7 +886,8 @@ def main():
             chunk_server.shutdown()
             keep_server.shutdown()
             comp_server.shutdown()
-    print("HTTP nativo (sin curl), métodos, multipart, streaming, chunked, gzip/deflate, CA, TLS y keep-alive: ok")
+            mtls_server.shutdown()
+    print("HTTP nativo (sin curl), métodos, multipart, streaming, chunked, gzip/deflate, CA, TLS, mTLS y keep-alive: ok")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,25 @@
 
 Todos los cambios relevantes de Senion se documentan aquí. El formato sigue, de forma pragmática, las ideas de [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa versiones `MAYOR.MENOR.PARCHE`.
 
+## [1.0.0-beta.12] — 2026-12-23
+
+Duodécima beta pública. Corrige el coste cuadrático de B-01 detectado en la revisión de beta.11, añade límites configurables y `throw`, acota el pool globalmente y refuerza la redacción de credenciales y las pruebas de seguridad.
+
+### Corregido
+
+- **B-01 (rendimiento cuadrático con cierres en nativas):** `Vm::register_env` llamaba a `retain` sobre todo el registro de entornos capturados cada vez que crecía más allá de 8192 entradas; si los cierres seguían vivos (por ejemplo `map(range(50), i -> h())` con 3000 cierres dentro de cada `h`), cada registro escaneaba todos los anteriores: O(N²). Ahora la poda usa un umbral que se duplica (`env_registry_next_prune`), por lo que el registro es amortizado O(1) y el colector solo hace un barrido lineal. En la misma máquina, el caso de 150 000 cierres anidados pasa de 9,7 s a 0,12 s (aprox. 81× más rápido) y la carga de `map`/`filter`/`reduce` con 100 000 cierres pasa de 12,8 s a 0,18 s (la memoria se mantiene en ~46 MiB). Se añadió el caso con límite de 5 s a `tools/test_gc.py`.
+- **`max_body` configurable:** las respuestas en memoria aceptan `{max_body: bytes}` (por defecto 64 MiB); al superar el límite se devuelve `response body is too large` sin seguir acumulando. Aplica también al tamaño descomprimido.
+- **Pool global acotado:** además de 8 conexiones por hilo, 2 por clave y 30 s de inactividad, hay un máximo de 32 conexiones ociosas en total entre todos los hilos (`tasks.*` incluidos); los hilos que salen liberan sus cupos.
+- **Redacción de credenciales:** `usuario:clave@host` se redacta como `***@host` en `url`, errores y respuestas; los errores de proxy también ocultan userinfo. Las redirecciones a `usuario:clave@host` se tratan igual y se eliminan de la URL final.
+- **Pruebas de seguridad:** mTLS con dos certificados de cliente en el mismo origen (dos conexiones separadas y cada uno recibe su identidad), cambio de esquema `https`→`http` como otro origen, y comprobación de que las credenciales no aparecen en errores ni en `url`.
+- **`throw: true`:** opción booleana para que los fallos de transporte de `http.*`/`fetch.*` (y `download`) lancen una excepción capturable con `attempt` en lugar de devolver `{status: 0, ok: false, error}`. Las funciones `*_json` mantienen su comportamiento de lanzar siempre.
+- **Documentación:** biblioteca, arquitectura, pruebas y README reflejan `max_body`, `throw`, tope global del pool, redacción de credenciales, compresión no solicitada y la advertencia sobre rutas de `tls.*`.
+
+### Cambiado
+
+- Versión `1.0.0-beta.12` en `Cargo.toml`, `Cargo.lock`, `fuzz/Cargo.lock`, README y documentación.
+- `tools/test_http.py` cubre `max_body`, `throw`, redacción de credenciales y mTLS con dos certificados.
+
 ## [1.0.0-beta.11] — 2026-12-23
 
 Undécima beta pública. Mejora la latencia del cliente HTTP con keep-alive real y añade compresión transparente; se reverifica el colector de ciclos con el binario nuevo.

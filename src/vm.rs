@@ -38,6 +38,10 @@ pub struct Vm {
     /// cycles that are no longer reachable from any root. Frames that never
     /// capture a closure cannot form a cycle and are not registered.
     env_registry: Vec<Weak<RefCell<Env>>>,
+    /// Next registry length at which dead weak entries are pruned. Doubling
+    /// the threshold keeps registration amortized O(1) even while many live
+    /// closures are created inside a native (where the collector is paused).
+    env_registry_next_prune: usize,
     /// Arguments of the active closure-bearing frames. A scope can only escape
     /// through the frame's result, a global, a caller argument container or a
     /// native side effect, so pinning the arguments closes the only hole the
@@ -94,6 +98,7 @@ impl Vm {
             current_protos: Rc::new(Vec::new()),
             active_envs: Vec::new(),
             env_registry,
+            env_registry_next_prune: 8192,
             pinned: Vec::new(),
             cycle_collector,
             native_depth: 0,
@@ -417,8 +422,9 @@ impl Vm {
     }
 
     fn register_env(&mut self, env: &EnvRef) {
-        if self.env_registry.len() >= 8192 {
+        if self.env_registry.len() >= self.env_registry_next_prune {
             self.env_registry.retain(|weak| weak.strong_count() > 0);
+            self.env_registry_next_prune = self.env_registry.len().max(4096).saturating_mul(2);
         }
         self.env_registry.push(Rc::downgrade(env));
     }
@@ -476,6 +482,7 @@ impl Vm {
             false
         });
         self.env_registry = registry;
+        self.env_registry_next_prune = self.env_registry.len().max(4096).saturating_mul(2);
     }
 
     fn mark_env(env: &EnvRef, envs: &mut HashSet<usize>, containers: &mut HashSet<usize>) {

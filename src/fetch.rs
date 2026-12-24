@@ -167,6 +167,8 @@ enum ResponseKind {
 struct PreparedOptions {
     client: RequestOptions,
     body: Option<Vec<u8>>,
+    max_body: usize,
+    throw: bool,
 }
 
 fn text_arg(args: &[Value], index: usize, function: &str) -> VResult<String> {
@@ -232,8 +234,10 @@ fn validate_url(url: &str, function: &str) -> VResult<()> {
             "{function}: URL cannot contain newlines"
         )));
     }
-    let parsed = Url::parse(url)
-        .map_err(|error| RuntimeError::new(format!("{function}: invalid URL `{url}`: {error}")))?;
+    let redacted = http_client::redact_url(url);
+    let parsed = Url::parse(url).map_err(|error| {
+        RuntimeError::new(format!("{function}: invalid URL `{redacted}`: {error}"))
+    })?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(RuntimeError::new(format!(
             "{function}: unsupported URL scheme `{}`",
@@ -338,6 +342,31 @@ fn parse_remaining_options(
             };
         }
     }
+    let mut max_body = MAX_BUFFERED_BODY;
+    if let Some(value) = map.get("max_body") {
+        if !value.is_nil() {
+            max_body = match value {
+                Value::Int(value) if *value >= 0 => usize::try_from(*value)
+                    .map_err(|_| RuntimeError::new(format!("{function}: max_body is too large")))?,
+                other => {
+                    return Err(RuntimeError::new(format!(
+                        "{function}: max_body must be a non-negative integer, not {}",
+                        other.type_name()
+                    )))
+                }
+            };
+        }
+    }
+    let throw = match map.get("throw") {
+        None | Some(Value::Nil) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(other) => {
+            return Err(RuntimeError::new(format!(
+                "{function}: throw must be a bool, not {}",
+                other.type_name()
+            )))
+        }
+    };
     let body = match map.get("body") {
         None | Some(Value::Nil) => None,
         Some(Value::Text(text)) => Some(text.as_bytes().to_vec()),
@@ -349,7 +378,12 @@ fn parse_remaining_options(
             )))
         }
     };
-    Ok(PreparedOptions { client, body })
+    Ok(PreparedOptions {
+        client,
+        body,
+        max_body,
+        throw,
+    })
 }
 
 fn body_argument(args: &[Value], index: usize, function: &str) -> VResult<Vec<u8>> {
@@ -453,7 +487,7 @@ fn error_response_value(error: &str, url: &str, flavor: Flavor, kind: ResponseKi
             Value::map(map)
         }
         Flavor::Fetch => {
-            map.insert("url".into(), Value::text(url.to_string()));
+            map.insert("url".into(), Value::text(http_client::redact_url(url)));
             map.insert("header_values".into(), Value::map(Map::new()));
             map.insert("cookies".into(), Value::list(Vec::new()));
             map.insert(
@@ -496,10 +530,16 @@ fn send_body(
         &prepared.client,
         body_ref,
         default_content_type,
-        MAX_BUFFERED_BODY,
+        prepared.max_body,
     ) {
         Ok(response) => Ok(response_value(response, flavor, kind)),
-        Err(error) => Ok(error_response_value(&error, url, flavor, kind)),
+        Err(error) => {
+            if prepared.throw {
+                Err(RuntimeError::new(format!("{function}: {error}")))
+            } else {
+                Ok(error_response_value(&error, url, flavor, kind))
+            }
+        }
     }
 }
 
@@ -528,7 +568,7 @@ fn send_json(
         &prepared.client,
         body_ref,
         default_content_type,
-        MAX_BUFFERED_BODY,
+        prepared.max_body,
     ) {
         Ok(response) => response,
         Err(error) => {
@@ -976,10 +1016,13 @@ fn download_native(function: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Valu
                 Ok(size) => size,
                 Err(error) => {
                     target.abort();
-                    return Ok(download_error(&format!(
-                        "{function}: could not finalize {}: {error}",
-                        path.display()
-                    )));
+                    let error =
+                        format!("{function}: could not finalize {}: {error}", path.display());
+                    return if prepared.throw {
+                        Err(RuntimeError::new(error))
+                    } else {
+                        Ok(download_error(&error))
+                    };
                 }
             };
             let mut map = Map::new();
@@ -998,7 +1041,11 @@ fn download_native(function: &str, _vm: &mut Vm, args: &[Value]) -> VResult<Valu
         }
         Err(error) => {
             target.abort();
-            Ok(download_error(&error))
+            if prepared.throw {
+                Err(RuntimeError::new(format!("{function}: {error}")))
+            } else {
+                Ok(download_error(&error))
+            }
         }
     }
 }

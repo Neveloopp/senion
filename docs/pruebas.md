@@ -37,10 +37,10 @@ sen test
 
 - Sin argumentos, recorre el directorio actual de forma recursiva.
 - Con argumentos, acepta rutas de archivos o directorios.
-- `python3 tools/test_http.py ./target/release/sen` ejecuta además una regresión local de HTTP binario, descarga y multipart, métodos, keep-alive (reutilización de conexión y reintento de conexión ociosa), compresión gzip/deflate y TLS con CA propia.
+- `python3 tools/test_http.py ./target/release/sen` ejecuta además una regresión local de HTTP binario, descarga y multipart, métodos, keep-alive (reutilización de conexión y reintento de conexión ociosa), compresión gzip/deflate, `max_body`, `throw`, redacción de credenciales, TLS con CA propia y mTLS con dos certificados de cliente.
 - `python3 tools/test_fetch.py ./target/release/sen` comprueba credenciales entre orígenes, rechazo de CR/LF y proxy (forma absoluta y `CONNECT`).
 - `python3 tools/test_ws.py ./target/release/sen` levanta un servidor WebSocket de eco y prueba texto, binario, ping y cierre.
-- `python3 tools/test_gc.py ./target/release/sen` estresa el colector de ciclos con cierres vivos y literales a medio construir.
+- `python3 tools/test_gc.py ./target/release/sen` estresa el colector de ciclos con cierres vivos, literales a medio construir y 150 000 cierres anidados creados dentro de `map` (con límite de tiempo para detectar el coste cuadrático del registro de entornos).
 - `python3 tools/test_tasks.py ./target/release/sen` prueba WebSocket y `web.serve` simultáneos en VMs aisladas con canales.
 - `python3 tools/test_install.py ./target/release/sen` sirve un `tar.gz` local, ejecuta `install.sh` con `SENION_BASE_URL` y comprueba la verificación SHA-256, la instalación y `sen uninstall`.
 - `python3 tools/test_syntax.py ./target/release/sen` prueba la instalación idempotente y desinstalación del resaltado de sintaxis en un `HOME` aislado, además de diagnósticos y `color`/`log` coloreados o planos según el entorno.

@@ -11,8 +11,29 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import time
 
 SIZES = [1000, 5000, 20000]
+
+# 50 × 3000 closures kept alive inside nested map calls. Before the registry
+# prune became amortized this took ~10 s (and much longer on slower hosts) due
+# to an O(N²) weak-registry scan. Keep a generous limit to catch that bug
+# without making CI timing-sensitive.
+NESTED = r'''
+fn make_adder(n)
+    return fn(x) -> x + n
+end
+
+fn h()
+    return map(range(3000), j -> make_adder(j))
+end
+
+r := map(range(50), i -> h())
+assert(len(r) == 50)
+assert(len(r[0]) == 3000)
+assert(r[0][2999](0) == 2999)
+echo("ok")
+'''
 
 PROGRAM = r'''
 fn make_adder(n)
@@ -103,7 +124,25 @@ def main():
                 sys.stdout.write(result.stdout)
                 sys.stderr.write(result.stderr)
                 raise SystemExit(f"cycle collector stress failed at N={size}")
-    print("colector de ciclos: 1000/5000/20000 cierres vivos: ok")
+        nested = root / "gc-nested.sen"
+        nested.write_text(NESTED)
+        started = time.monotonic()
+        result = subprocess.run(
+            [sen, str(nested)], capture_output=True, text=True, timeout=15
+        )
+        elapsed = time.monotonic() - started
+        if result.returncode or result.stdout.strip() != "ok":
+            sys.stdout.write(result.stdout)
+            sys.stderr.write(result.stderr)
+            raise SystemExit("nested closure case failed")
+        if elapsed > 5.0:
+            raise SystemExit(
+                f"nested closure case is too slow: {elapsed:.2f}s (limit 5s)"
+            )
+    print(
+        "colector de ciclos: 1000/5000/20000 cierres vivos y "
+        f"150000 cierres anidados en {elapsed:.2f}s: ok"
+    )
 
 
 if __name__ == "__main__":
